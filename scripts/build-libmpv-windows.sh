@@ -222,7 +222,8 @@ log "Building ffmpeg"
 # mpv: shared libmpv-2.dll only
 # ---------------------------------------------------------------------------
 log "Building mpv"
-meson setup "$SRC/mpv/_build" "$SRC/mpv" \
+CFLAGS="$CFLAGS -DHAVE_DXGI_DEBUG_D3D11=1" \
+  meson setup "$SRC/mpv/_build" "$SRC/mpv" \
   --prefix="$PREFIX" --libdir=lib --bindir=bin --buildtype=minsize \
   --default-library=shared --wrap-mode=nodownload --auto-features=disabled \
   -Db_ndebug=true \
