@@ -6,13 +6,20 @@ import { state } from './state.js';
 import { currentTheme, syncWindowTheme, THEME_CHANGED, toggleTheme } from './theme.js';
 import { moveFocus } from './components/keyboard-nav.js';
 import { scanStatus } from './components/scan-status.js';
-import { toastError } from './components/toast.js';
+import { toast, toastError } from './components/toast.js';
 import detailsMovie from './views/details-movie.js';
 import detailsShow from './views/details-show.js';
 import home from './views/home.js';
 import movies from './views/movies.js';
 import onboarding from './views/onboarding.js';
-import { closePlayer, initPlayer, openPlayer, playerActive, playerKey } from './views/player.js';
+import {
+  closePlayer,
+  initPlayer,
+  openPlayer,
+  playerActive,
+  playerCommand,
+  playerKey,
+} from './views/player.js';
 import search from './views/search.js';
 import settings from './views/settings.js';
 import shows from './views/shows.js';
@@ -312,6 +319,22 @@ function onKeyDown(event) {
   ) {
     event.preventDefault();
     focusSearch();
+  } else if (!isMac() && event.ctrlKey && !event.altKey && !event.metaKey) {
+    const k = event.key.toLowerCase();
+    if (event.shiftKey && k === 'l') {
+      event.preventDefault();
+      toggleTheme();
+    } else if (!event.shiftKey && !onboardingScreen) {
+      const route = { 1: 'home', 2: 'movies', 3: 'shows', ',': 'settings' }[k];
+      if (route) {
+        event.preventDefault();
+        navigate(route);
+      } else if (k === 'r') {
+        event.preventDefault();
+        onMenuCommand('rescan');
+      }
+    }
+    return;
   } else if (event.metaKey || event.ctrlKey || event.altKey) {
     return;
   } else if (event.key === 'Escape') {
@@ -325,6 +348,30 @@ function onKeyDown(event) {
 // Space also clicks buttons on key up in some engines.
 function onKeyUp(event) {
   if (playerActive() && event.key === ' ') event.preventDefault();
+}
+
+/** Items of the native menu bar (see src-tauri/src/menu.rs). */
+function onMenuCommand(id) {
+  if (id === 'theme') {
+    toggleTheme();
+    return;
+  }
+  // While a video plays, only the Playback menu applies.
+  if (playerActive()) {
+    if (id === 'back') closePlayer();
+    else playerCommand(id);
+    return;
+  }
+  if (document.querySelector('dialog[open]') || current()?.name === 'onboarding') return;
+  if (['home', 'movies', 'shows', 'settings'].includes(id)) navigate(id);
+  else if (id === 'search') focusSearch();
+  else if (id === 'back') back();
+  else if (id === 'rescan') {
+    api
+      .rescan()
+      .then(() => toast('Rescan started.'))
+      .catch(toastError);
+  }
 }
 
 /** The header button shows the theme it switches to. */
@@ -375,6 +422,7 @@ async function boot() {
       listen('library://updated', libraryUpdated),
       listen('scan://progress', onScan),
       initPlayer({ onClosed: refresh }),
+      listen('menu://command', onMenuCommand),
     ]);
     const [saved, info] = await Promise.all([api.getSettings(), api.appInfo()]);
     state.settings = saved;

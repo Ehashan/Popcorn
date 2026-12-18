@@ -735,7 +735,7 @@ impl VideoSurface {
                 thread,
             } => {
                 let app_clone = app.clone();
-                let _ = on_main(app, move || {
+                let _ = app.run_on_main_thread(move || {
                     // SAFETY: removing subclass from `main_hwnd` on the main thread.
                     unsafe {
                         RemoveWindowSubclass(main_hwnd, embed_subclass_proc, SUBCLASS_ID);
