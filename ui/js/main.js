@@ -309,7 +309,7 @@ function onKeyDown(event) {
   // An open dialog handles its own keys.
   if (event.defaultPrevented || document.querySelector('dialog[open]')) return;
   const onboardingScreen = current()?.name === 'onboarding';
-  if (event.metaKey && event.key === '[') {
+  if ((event.metaKey && event.key === '[') || (event.altKey && event.key === 'ArrowLeft')) {
     event.preventDefault();
     back();
   } else if (
@@ -319,6 +319,22 @@ function onKeyDown(event) {
   ) {
     event.preventDefault();
     focusSearch();
+  } else if (!isMac() && event.ctrlKey && !event.altKey && !event.metaKey) {
+    const k = event.key.toLowerCase();
+    if (event.shiftKey && k === 'l') {
+      event.preventDefault();
+      toggleTheme();
+    } else if (!event.shiftKey && !onboardingScreen) {
+      const route = { 1: 'home', 2: 'movies', 3: 'shows', ',': 'settings' }[k];
+      if (route) {
+        event.preventDefault();
+        navigate(route);
+      } else if (k === 'r') {
+        event.preventDefault();
+        onMenuCommand('rescan');
+      }
+    }
+    return;
   } else if (event.metaKey || event.ctrlKey || event.altKey) {
     return;
   } else if (event.key === 'Escape') {
@@ -368,6 +384,8 @@ function paintThemeToggle() {
   toggle.title = label;
 }
 
+const isMac = () => /Mac|iPhone|iPad/i.test(navigator.platform);
+
 function initChrome() {
   document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
   window.addEventListener(THEME_CHANGED, paintThemeToggle);
@@ -377,6 +395,10 @@ function initChrome() {
     control.addEventListener('click', () => navigate(control.dataset.route));
   }
   document.getElementById('search-box').prepend(icon('search'));
+  if (!isMac()) {
+    const kbd = document.querySelector('#search-box kbd');
+    if (kbd) kbd.textContent = 'Ctrl K';
+  }
   searchInput.addEventListener('input', onSearchInput);
   searchInput.addEventListener('keydown', onSearchKey);
   app.addEventListener('scroll', onScroll, { passive: true });
@@ -392,7 +414,7 @@ async function boot() {
     );
     return;
   }
-  document.documentElement.classList.add('tauri');
+  document.documentElement.classList.add('tauri', isMac() ? 'os-macos' : 'os-windows');
   syncWindowTheme();
   try {
     const onScan = scanStatus();

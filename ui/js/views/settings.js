@@ -33,17 +33,21 @@ const SECTIONS = [
   { id: 'about', label: 'About', icon: 'info' },
 ];
 
+const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform);
+const MOD = IS_MAC ? '⌘' : 'Ctrl';
+const SHIFT = IS_MAC ? '⇧' : 'Shift';
+
 /** The keys the app really handles: main.js, views/player.js and menu.rs. */
 const SHORTCUTS = [
   [
     'Library',
     [
-      ['Search', ['⌘', 'K']],
-      ['Home, Movies, TV Shows', ['⌘', '1 2 3']],
+      ['Search', [MOD, 'K']],
+      ['Home, Movies, TV Shows', [MOD, '1 2 3']],
       ['Go back', ['Esc']],
-      ['Open settings', ['⌘', ',']],
-      ['Rescan library', ['⌘', 'R']],
-      ['Switch theme', ['⇧', '⌘', 'L']],
+      ['Open settings', [MOD, ',']],
+      ['Rescan library', [MOD, 'R']],
+      ['Switch theme', [SHIFT, MOD, 'L']],
       ['Next or previous featured title', ['←', '→'], 'On Home, near the top.'],
     ],
   ],
