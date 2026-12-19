@@ -76,13 +76,17 @@ done
 # into $PREFIX/lib so ld never picks up MSYS2's .dll.a import libraries.
 printf '#!/bin/sh\nexec "%s" --static "$@"\n' "$(command -v pkgconf)" >"$TOOLS/pkg-config"
 chmod +x "$TOOLS/pkg-config"
-cp /mingw64/lib/libz.a "$PREFIX/lib/"
+cp /mingw64/lib/libz.a "$PREFIX/lib/libz.a"
+# Also copy under a name with no matching .dll.a so Meson/ld cannot possibly
+# resolve zlib to /mingw64/lib/libz.dll.a (libz-1.dll) even with shared builds.
+cp /mingw64/lib/libz.a "$PREFIX/lib/libzstatic.a"
 cp /mingw64/lib/libiconv.a "$PREFIX/lib/"
 cp "$(g++ -print-file-name=libstdc++.a)" "$PREFIX/lib/"
 cp "$(gcc -print-file-name=libwinpthread.a)" "$PREFIX/lib/"
 cp /mingw64/include/zlib.h /mingw64/include/zconf.h /mingw64/include/iconv.h "$PREFIX/include/"
-# Shadow MSYS2's /mingw64/lib/pkgconfig/zlib.pc so Meson/FFmpeg never resolve
-# dependency('zlib') to /mingw64/lib/libz.dll.a (libz-1.dll).
+# Unset PKG_CONFIG_PATH (MSYS2 sets it, and it takes priority over PKG_CONFIG_LIBDIR),
+# then shadow /mingw64/lib/pkgconfig/zlib.pc with our static-only zlib.pc.
+unset PKG_CONFIG_PATH
 PREFIX_WIN="$(cygpath -m "$PREFIX" 2>/dev/null || echo "$PREFIX")"
 ZLIB_VERSION="$(PKG_CONFIG_LIBDIR=/mingw64/lib/pkgconfig pkgconf --modversion zlib)"
 cat >"$PREFIX/lib/pkgconfig/zlib.pc" <<EOF
@@ -94,13 +98,19 @@ includedir=\${prefix}/include
 Name: zlib
 Description: zlib compression library (static)
 Version: $ZLIB_VERSION
-Libs: -L\${libdir} -lz
+Libs: -L\${libdir} -lzstatic
 Cflags: -I\${includedir}
 EOF
 
 export PATH="$TOOLS:/mingw64/bin:/usr/bin:/bin"
 export PKG_CONFIG="$TOOLS/pkg-config"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:/mingw64/lib/pkgconfig"
+if nm "$PREFIX/lib/libzstatic.a" | grep '__imp_uncompress' >/dev/null; then
+  die "libzstatic.a unexpectedly contains __imp_uncompress"
+fi
+ZLIB_LIBS="$(pkgconf --static --libs zlib)"
+log "zlib pkg-config flags: $ZLIB_LIBS"
+[[ "$ZLIB_LIBS" == *"-lzstatic"* ]] || die "zlib.pc did not resolve to -lzstatic (got: $ZLIB_LIBS)"
 export CC=gcc CXX=g++
 export SOURCE_DATE_EPOCH=0 LC_ALL=C
 
@@ -255,7 +265,7 @@ log "Building ffmpeg"
 log "Building mpv"
 meson setup "$SRC/mpv/_build" "$SRC/mpv" \
   --prefix="$PREFIX" --libdir=lib --bindir=bin --buildtype=minsize \
-  --default-library=shared --wrap-mode=nodownload --auto-features=disabled \
+  --default-library=shared --prefer-static --wrap-mode=nodownload --auto-features=disabled \
   -Db_ndebug=true \
   -Dc_link_args="$STATIC_LDFLAGS" \
   -Dcpp_link_args="$STATIC_LDFLAGS" \
@@ -265,6 +275,10 @@ meson setup "$SRC/mpv/_build" "$SRC/mpv" \
   -Dgl=enabled -Dplain-gl=enabled -Dgl-win32=enabled \
   -Dd3d-hwaccel=enabled -Dwasapi=enabled -Dwin32-threads=enabled \
   -Diconv=enabled -Dzlib=enabled
+if grep -qiE 'libz\.dll\.a' "$SRC/mpv/_build/build.ninja"; then
+  grep -niE 'libz\.dll\.a' "$SRC/mpv/_build/build.ninja" >&2
+  die "mpv build.ninja still links against libz.dll.a"
+fi
 ninja -C "$SRC/mpv/_build" -j "$JOBS"
 meson install -C "$SRC/mpv/_build" --no-rebuild >/dev/null
 
