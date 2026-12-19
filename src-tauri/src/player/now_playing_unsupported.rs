@@ -2,6 +2,7 @@
 
 use tauri::AppHandle;
 
+#[allow(dead_code)]
 pub struct Info {
     pub file_id: i64,
     pub title: String,

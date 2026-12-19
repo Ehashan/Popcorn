@@ -78,6 +78,8 @@ printf '#!/bin/sh\nexec "%s" --static "$@"\n' "$(command -v pkgconf)" >"$TOOLS/p
 chmod +x "$TOOLS/pkg-config"
 cp /mingw64/lib/libz.a "$PREFIX/lib/"
 cp /mingw64/lib/libiconv.a "$PREFIX/lib/"
+cp "$(g++ -print-file-name=libstdc++.a)" "$PREFIX/lib/"
+cp "$(gcc -print-file-name=libwinpthread.a)" "$PREFIX/lib/"
 cp /mingw64/include/zlib.h /mingw64/include/zconf.h /mingw64/include/iconv.h "$PREFIX/include/"
 
 export PATH="$TOOLS:/mingw64/bin:/usr/bin:/bin"
@@ -149,6 +151,12 @@ unpack "markupsafe-$MARKUPSAFE_VERSION.tar.gz" "$SRC/libplacebo/3rdparty/markups
 unpack "fast_float-$FASTFLOAT_VERSION.tar.gz" "$SRC/libplacebo/3rdparty/fast_float"
 unpack "vulkan-headers-${VULKAN_HEADERS_COMMIT:0:8}.tar.gz" "$SRC/libplacebo/3rdparty/Vulkan-Headers"
 
+# mpv 0.42.0 compiles vf_d3d11vpp.c under d3d-hwaccel without d3d11_helpers.c.
+sed -i "s/if features\['d3d11'\] or features\['egl-angle-win32'\] or (features\['vulkan'\] and win32)/if features['d3d-hwaccel'] or features['d3d11'] or features['egl-angle-win32'] or (features['vulkan'] and win32)/" \
+  "$SRC/mpv/meson.build"
+grep -q "features\['d3d-hwaccel'\] or features\['d3d11'\]" "$SRC/mpv/meson.build" ||
+  die "the mpv d3d11_helpers.c patch no longer applies"
+
 # ---------------------------------------------------------------------------
 # Dependencies
 # ---------------------------------------------------------------------------
@@ -174,6 +182,12 @@ meson_dep libplacebo -Dvulkan=disabled -Dopengl=enabled -Dgl-proc-addr=enabled \
   -Ddovi=enabled -Ddemos=false \
   -Dc_args="$CFLAGS -I$SRC/libplacebo/3rdparty/Vulkan-Headers/include" \
   -Dcpp_args="$CXXFLAGS -I$SRC/libplacebo/3rdparty/Vulkan-Headers/include"
+# mpv links with gcc, so libplacebo.pc must pull in static libstdc++ (for convert.cc).
+if grep -q '^Libs.private:' "$PREFIX/lib/pkgconfig/libplacebo.pc"; then
+  sed -i 's/^Libs\.private:.*/& -lstdc++ -lwinpthread/' "$PREFIX/lib/pkgconfig/libplacebo.pc"
+else
+  sed -i 's/^Libs:.*/& -lstdc++ -lwinpthread/' "$PREFIX/lib/pkgconfig/libplacebo.pc"
+fi
 
 # ---------------------------------------------------------------------------
 # FFmpeg (LGPL v2.1+: no --enable-gpl, no --enable-nonfree, w32threads)
@@ -222,8 +236,7 @@ log "Building ffmpeg"
 # mpv: shared libmpv-2.dll only
 # ---------------------------------------------------------------------------
 log "Building mpv"
-CFLAGS="$CFLAGS -DHAVE_DXGI_DEBUG_D3D11=1" \
-  meson setup "$SRC/mpv/_build" "$SRC/mpv" \
+meson setup "$SRC/mpv/_build" "$SRC/mpv" \
   --prefix="$PREFIX" --libdir=lib --bindir=bin --buildtype=minsize \
   --default-library=shared --wrap-mode=nodownload --auto-features=disabled \
   -Db_ndebug=true \
