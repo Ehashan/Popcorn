@@ -80,6 +80,11 @@ pub fn run() {
             player::commands::player_toggle_fullscreen,
             player::commands::player_exit_fullscreen,
             player::commands::player_set_subtitle_lift,
+            player::commands::player_get_prefs,
+            player::commands::player_set_prefs,
+            player::commands::player_set_sync,
+            player::commands::player_set_marker,
+            player::commands::player_thumbnail,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Popcorn")

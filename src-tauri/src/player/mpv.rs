@@ -55,8 +55,18 @@ unsafe fn owned(text: *const c_char) -> String {
 }
 
 impl Mpv {
-    /// Creates and initializes a core with our fixed options, plus `extra`.
+    /// Creates and initializes a core for playback with our fixed options,
+    /// plus `extra`.
     pub fn new(extra: &[(&str, &str)]) -> AppResult<Arc<Self>> {
+        Self::with_options(options::PLAYBACK, extra)
+    }
+
+    /// The quiet core that only makes seek bar previews.
+    pub fn preview(extra: &[(&str, &str)]) -> AppResult<Arc<Self>> {
+        Self::with_options(options::PREVIEW, extra)
+    }
+
+    fn with_options(kind: &[options::MpvOption], extra: &[(&str, &str)]) -> AppResult<Arc<Self>> {
         let api = ffi::api().map_err(|error| {
             AppError::Player(format!("the video engine could not be loaded ({error})"))
         })?;
@@ -69,7 +79,7 @@ impl Mpv {
             handle,
             reader_taken: AtomicBool::new(false),
         };
-        for option in options::OPTIONS {
+        for option in options::SHARED.iter().chain(kind) {
             if let Err(error) = mpv.set_option(option.name, option.value) {
                 if option.required {
                     log::error!("mpv rejected {}={}", option.name, option.value);

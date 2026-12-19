@@ -47,6 +47,11 @@ const PLAYBACK: &[&[(&str, &str, Option<&str>)]] = &[
         ("next_audio", "Next Audio Track", None),
         ("load_subtitle", "Load Subtitle File…", None),
     ],
+    &[
+        ("prev_chapter", "Previous Chapter", None),
+        ("next_chapter", "Next Chapter", None),
+        ("episodes", "Show Episodes", None),
+    ],
     &[("close_player", "Close Player", None)],
 ];
 

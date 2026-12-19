@@ -4,6 +4,7 @@
 //! (saving its position) before the next one exists, so a position or an
 //! event can never be attributed to the wrong file.
 
+mod choices;
 pub mod commands;
 #[cfg(target_os = "macos")]
 #[path = "embed_macos.rs"]
@@ -12,6 +13,7 @@ mod embed;
 #[path = "embed_unsupported.rs"]
 mod embed;
 mod ffi;
+mod file_state;
 #[cfg(target_os = "macos")]
 mod gl;
 mod keys;
@@ -25,10 +27,19 @@ mod now_playing;
 #[cfg(target_os = "macos")]
 mod objc;
 mod options;
+mod prefs;
+#[cfg(target_os = "macos")]
+mod previews;
+#[cfg(not(target_os = "macos"))]
+#[path = "previews_unsupported.rs"]
+mod previews;
+mod segments;
 mod session;
 #[cfg(debug_assertions)]
 pub mod smoke;
 mod store;
+mod style;
+mod track_choice;
 mod tracker;
 
 use std::path::Path;
@@ -38,8 +49,10 @@ use std::thread;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, RunEvent, Window, WindowEvent};
 
+use self::file_state::{Delays, Setup};
 use self::keys::KeyAction;
 use self::mpv::Mpv;
+use self::prefs::PlayerPrefs;
 use self::session::Session;
 use crate::db::queries::{self, PlaybackItem};
 use crate::error::{AppError, AppResult};
@@ -64,8 +77,7 @@ pub trait Player {
     fn set_subtitle_lift(&self, fraction: f64) -> AppResult<()>;
 }
 
-/// mpv's default bottom margin, in its scaled pixels (720 to the height).
-const SUBTITLE_MARGIN: f64 = 22.0;
+/// mpv measures subtitle margins in these pixels, whatever the window's size.
 const SCALED_HEIGHT: f64 = 720.0;
 
 fn finite(value: f64) -> AppResult<f64> {
@@ -121,8 +133,9 @@ impl Player for Mpv {
 
     fn set_subtitle_lift(&self, fraction: f64) -> AppResult<()> {
         let lift = finite(fraction)?.clamp(0.0, 0.5) * SCALED_HEIGHT;
-        let margin = (SUBTITLE_MARGIN + lift).round();
-        self.command_async(&["set", "sub-margin-y", &margin.to_string()])
+        // An offset on top of mpv's own margin, so that the resting place is
+        // the same before and after. Older mpv versions only log an error.
+        self.command_async(&["set", "sub-margin-y-offset", &lift.round().to_string()])
     }
 }
 
@@ -157,6 +170,9 @@ pub struct Opened {
     /// False when the video is in the separate fallback window.
     pub embedded: bool,
     pub item: PlaybackItem,
+    pub prefs: PlayerPrefs,
+    /// The sync saved for this file.
+    pub sync: Delays,
 }
 
 /// Volume survives from one file to the next.
@@ -198,7 +214,16 @@ impl PlayerHost {
             .ok_or_else(|| AppError::Player("nothing is playing".into()))
     }
 
-    pub fn open(&self, app: &AppHandle, file_id: i64, start_at: Option<f64>) -> AppResult<Opened> {
+    /// Starts a file, closing whatever is playing. With `finish_previous`,
+    /// the file being left is marked watched, as when the user moves on during
+    /// its credits.
+    pub fn open(
+        &self,
+        app: &AppHandle,
+        file_id: i64,
+        start_at: Option<f64>,
+        finish_previous: bool,
+    ) -> AppResult<Opened> {
         let _gate = lock(&self.gate);
         let item = queries::playback_item(&app.state::<AppState>().db(), file_id)?;
         if !Path::new(&item.path).is_file() {
@@ -207,15 +232,46 @@ impl PlayerHost {
             ));
         }
         // Saves the old file's position before anything of the new one exists.
-        if self.close_current(app) {
+        if let Some(old) = self.close_current(app) {
+            if finish_previous && old.file_id != file_id {
+                old.mark_finished(app);
+            }
             jobs::notify_library_updated(app);
         }
+        // Read only now: closing may just have saved some of it.
+        let setup = Setup::load(
+            &app.state::<AppState>().db(),
+            item.title_id,
+            file_id,
+            item.season,
+        );
+        let (prefs, delays) = (
+            setup.prefs.clone(),
+            file_state::Sync::new(setup.playback.sub_delay, setup.playback.audio_delay).delays(),
+        );
 
         let sound = *lock(&self.sound);
         let volume = sound.volume.to_string();
         let mute = if sound.muted { "yes" } else { "no" };
-        let mpv = Mpv::new(&[("volume", &volume), ("mute", mute)])?;
-        let session = Arc::new(Session::new(Arc::clone(&mpv), file_id, item.path.clone()));
+        let tracks = setup.track_options();
+        let mut options = vec![("volume", volume.as_str()), ("mute", mute)];
+        options.extend(tracks.iter().map(|(name, value)| (*name, value.as_str())));
+        let mpv = Mpv::new(&options)?;
+        style::apply(&mpv, &prefs.subtitle_style);
+        for (name, value) in [
+            ("sub-delay", delays.sub_delay),
+            ("audio-delay", delays.audio_delay),
+        ] {
+            if let Err(error) = mpv.set(name, &value.to_string()) {
+                log::warn!("could not set {name}: {error}");
+            }
+        }
+        let session = Arc::new(Session::new(
+            Arc::clone(&mpv),
+            file_id,
+            item.path.clone(),
+            setup,
+        ));
         // The surface (and its render context) must exist before loading.
         let surface = self.create_surface(app, &session)?;
         let embedded = surface.is_embedded();
@@ -232,7 +288,24 @@ impl PlayerHost {
         now_playing::begin(now_playing_info(&item));
         crate::menu::set_playing(app, true, item.next.is_some());
         log::info!("playing file {file_id} (embedded: {embedded})");
-        Ok(Opened { embedded, item })
+        Ok(Opened {
+            embedded,
+            item,
+            prefs,
+            sync: delays,
+        })
+    }
+
+    /// Saves the player settings and applies them to what is playing.
+    pub fn set_prefs(&self, app: &AppHandle, prefs: PlayerPrefs) -> AppResult<PlayerPrefs> {
+        // So that a file being opened cannot read the old ones and miss these.
+        let _gate = lock(&self.gate);
+        let prefs = prefs::save(&app.state::<AppState>().db(), prefs)?;
+        if let Some(session) = self.session() {
+            style::apply(&session.mpv, &prefs.subtitle_style);
+            session.want_previews(prefs.seek_previews);
+        }
+        Ok(prefs)
     }
 
     /// Embeds the video in the main window, or opens the fallback window.
@@ -258,10 +331,11 @@ impl PlayerHost {
         }
     }
 
-    /// Closes the current session, if any. The caller holds the gate.
-    fn close_current(&self, app: &AppHandle) -> bool {
-        let session = lock(&self.current).take();
-        session.is_some_and(|session| self.finish(app, &session, false))
+    /// Closes the current session and returns it, if this call is what closed
+    /// it. The caller holds the gate.
+    fn close_current(&self, app: &AppHandle) -> Option<Arc<Session>> {
+        let session = lock(&self.current).take()?;
+        self.finish(app, &session, false).then_some(session)
     }
 
     fn finish(&self, app: &AppHandle, session: &Session, on_main_thread: bool) -> bool {
@@ -279,7 +353,7 @@ impl PlayerHost {
 
     pub fn close(&self, app: &AppHandle) {
         let _gate = lock(&self.gate);
-        if self.close_current(app) {
+        if self.close_current(app).is_some() {
             jobs::notify_library_updated(app);
         }
     }
@@ -294,7 +368,7 @@ impl PlayerHost {
         {
             return;
         }
-        if self.close_current(app) {
+        if self.close_current(app).is_some() {
             session::emit_closed(app, session.file_id);
             jobs::notify_library_updated(app);
         }

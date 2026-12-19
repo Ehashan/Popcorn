@@ -27,9 +27,23 @@ pub enum AppError {
     NotFound,
     #[error("Playback problem: {0}")]
     Player(String),
+    /// A request that cannot be carried out. The text is the whole message.
+    #[error("{0}")]
+    Refused(String),
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+impl AppError {
+    /// A refusal, shown as a sentence of its own.
+    pub fn refused(reason: &str) -> Self {
+        let mut letters = reason.chars();
+        Self::Refused(match letters.next() {
+            Some(first) => first.to_uppercase().chain(letters).collect(),
+            None => String::new(),
+        })
+    }
+}
 
 impl Serialize for AppError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

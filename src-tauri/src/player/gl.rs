@@ -8,6 +8,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use super::ffi;
 use super::mpv::Mpv;
@@ -39,6 +40,25 @@ extern "C" {
     fn CGLUnlockContext(context: CglContext) -> c_int;
     fn glGetIntegerv(name: u32, value: *mut c_int);
     fn glFlush();
+    fn glGenFramebuffers(count: c_int, names: *mut u32);
+    fn glBindFramebuffer(target: u32, name: u32);
+    fn glDeleteFramebuffers(count: c_int, names: *const u32);
+    fn glGenRenderbuffers(count: c_int, names: *mut u32);
+    fn glBindRenderbuffer(target: u32, name: u32);
+    fn glRenderbufferStorage(target: u32, format: u32, width: c_int, height: c_int);
+    fn glDeleteRenderbuffers(count: c_int, names: *const u32);
+    fn glFramebufferRenderbuffer(target: u32, attachment: u32, kind: u32, name: u32);
+    fn glCheckFramebufferStatus(target: u32) -> u32;
+    fn glPixelStorei(name: u32, value: c_int);
+    fn glReadPixels(
+        x: c_int,
+        y: c_int,
+        width: c_int,
+        height: c_int,
+        format: u32,
+        kind: u32,
+        pixels: *mut c_void,
+    );
 }
 
 const ATTRIBUTE_ACCELERATED: c_int = 73;
@@ -50,6 +70,14 @@ const PROFILE_3_2_CORE: c_int = 0x3200;
 
 const GL_VIEWPORT: u32 = 0x0BA2;
 const GL_DRAW_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
+const GL_FRAMEBUFFER: u32 = 0x8D40;
+const GL_RENDERBUFFER: u32 = 0x8D41;
+const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
+const GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+const GL_PACK_ALIGNMENT: u32 = 0x0D05;
+const GL_RGBA8: u32 = 0x8058;
+const GL_RGBA: u32 = 0x1908;
+const GL_UNSIGNED_BYTE: u32 = 0x1401;
 const RTLD_DEFAULT: *mut c_void = -2_isize as *mut c_void;
 
 /// How mpv's update callback wakes the render thread.
@@ -74,6 +102,16 @@ impl Signal {
     pub fn stop(&self) {
         lock(&self.state).stop = true;
         self.wake.notify_all();
+    }
+
+    /// Waits at most `timeout` for something to draw. True if there is.
+    pub fn frame_within(&self, timeout: Duration) -> bool {
+        let state = lock(&self.state);
+        let (mut state, _) = self
+            .wake
+            .wait_timeout_while(state, timeout, |state| !state.frame && !state.stop)
+            .unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut state.frame)
     }
 
     /// Blocks until there is something to draw. False means stop.
@@ -254,7 +292,9 @@ impl Renderer {
     /// Draws the current frame into a framebuffer of the given size.
     #[cfg(test)]
     pub fn render(&self, framebuffer: c_int, width: c_int, height: c_int, wait: bool) {
-        self.with_context(|render| self.render_locked(*render, framebuffer, width, height, wait));
+        self.with_context(|render| {
+            self.render_locked(*render, framebuffer, (width, height), true, wait);
+        });
     }
 
     /// Draws into whatever framebuffer and viewport the caller has set up.
@@ -268,7 +308,8 @@ impl Renderer {
                 glGetIntegerv(GL_VIEWPORT, viewport.as_mut_ptr());
                 glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &mut framebuffer);
             }
-            self.render_locked(*render, framebuffer, viewport[2], viewport[3], wait);
+            let size = (viewport[2], viewport[3]);
+            self.render_locked(*render, framebuffer, size, true, wait);
         });
     }
 
@@ -276,8 +317,8 @@ impl Renderer {
         &self,
         render: *mut ffi::RenderHandle,
         framebuffer: c_int,
-        width: c_int,
-        height: c_int,
+        (width, height): (c_int, c_int),
+        flip: bool,
         wait: bool,
     ) {
         if render.is_null() || width <= 0 || height <= 0 {
@@ -289,7 +330,7 @@ impl Renderer {
             h: height,
             internal_format: 0,
         };
-        let mut flip: c_int = 1;
+        let mut flip = c_int::from(flip);
         let mut block: c_int = c_int::from(wait);
         let mut params = [
             param(
@@ -348,6 +389,123 @@ impl Renderer {
                     (api.mpv_render_context_free)(*render);
                 }
                 *render = ptr::null_mut();
+            }
+        });
+    }
+}
+
+/// A framebuffer of our own, for drawing a frame that is read back rather than
+/// shown.
+pub struct Offscreen {
+    renderer: Arc<Renderer>,
+    framebuffer: u32,
+    colour: u32,
+    width: u32,
+    height: u32,
+}
+
+impl Offscreen {
+    pub fn new(renderer: &Arc<Renderer>, width: u32, height: u32) -> AppResult<Self> {
+        let too_big = || AppError::Player("that picture size is not usable".into());
+        let w = c_int::try_from(width).map_err(|_| too_big())?;
+        let h = c_int::try_from(height).map_err(|_| too_big())?;
+        if width == 0 || height == 0 || width > 4096 || height > 4096 {
+            return Err(too_big());
+        }
+        // From here on, dropping `target` deletes whatever was created.
+        let mut target = Self {
+            renderer: Arc::clone(renderer),
+            framebuffer: 0,
+            colour: 0,
+            width,
+            height,
+        };
+        let complete = renderer.with_context(|_| {
+            // SAFETY: our context is current, and each call gets one valid
+            // output or a name that was just created.
+            unsafe {
+                glGenFramebuffers(1, &mut target.framebuffer);
+                glBindFramebuffer(GL_FRAMEBUFFER, target.framebuffer);
+                glGenRenderbuffers(1, &mut target.colour);
+                glBindRenderbuffer(GL_RENDERBUFFER, target.colour);
+                glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+                glFramebufferRenderbuffer(
+                    GL_FRAMEBUFFER,
+                    GL_COLOR_ATTACHMENT0,
+                    GL_RENDERBUFFER,
+                    target.colour,
+                );
+                glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE
+            }
+        });
+        if !complete {
+            return Err(AppError::Player("no offscreen picture is possible".into()));
+        }
+        Ok(target)
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Draws like a view on screen does, at the frame's own time, and reads
+    /// nothing back.
+    #[cfg(test)]
+    pub fn present(&self) {
+        let name = c_int::try_from(self.framebuffer).unwrap_or_default();
+        let size = (self.width as c_int, self.height as c_int);
+        self.renderer.render(name, size.0, size.1, true);
+    }
+
+    /// Draws the current frame and returns it as opaque RGBA, top row first.
+    pub fn capture(&self) -> AppResult<Vec<u8>> {
+        let mut pixels = vec![0_u8; self.width as usize * self.height as usize * 4];
+        let name = c_int::try_from(self.framebuffer).unwrap_or_default();
+        // Both were checked to fit in `new`.
+        let size = (self.width as c_int, self.height as c_int);
+        let renderer = &self.renderer;
+        let errors = renderer.errors();
+        let drawn = renderer.with_context(|render| {
+            if render.is_null() {
+                return false;
+            }
+            // Not flipped: GL's first row is then the top of the picture.
+            renderer.render_locked(*render, name, size, false, false);
+            // SAFETY: the context is current, and the buffer holds exactly
+            // the rectangle asked for, at four bytes a pixel with no padding.
+            unsafe {
+                glBindFramebuffer(GL_FRAMEBUFFER, self.framebuffer);
+                glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                glReadPixels(
+                    0,
+                    0,
+                    size.0,
+                    size.1,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    pixels.as_mut_ptr().cast(),
+                );
+            }
+            true
+        });
+        if !drawn || renderer.errors() != errors {
+            return Err(AppError::Player("the preview could not be drawn".into()));
+        }
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel[3] = u8::MAX;
+        }
+        Ok(pixels)
+    }
+}
+
+impl Drop for Offscreen {
+    fn drop(&mut self) {
+        self.renderer.with_context(|_| {
+            // SAFETY: the context is current and the names are ours; GL
+            // ignores a zero name.
+            unsafe {
+                glDeleteFramebuffers(1, &self.framebuffer);
+                glDeleteRenderbuffers(1, &self.colour);
             }
         });
     }

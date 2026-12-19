@@ -5,7 +5,11 @@
 //! * nothing ever joins the event thread, and the main thread never waits for
 //!   it;
 //! * `tracker` is locked before the database, never the other way round;
-//! * `events` is never waited for on the main thread.
+//! * `events` is never waited for on the main thread;
+//! * `features` is locked before the database, and never held while an event
+//!   is sent.
+
+mod saved;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,9 +20,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::embed::{VideoSurface, WakeLock};
-use super::model::{self, PlaybackState, Throttle, Tracks};
+use super::file_state::{FileState, Setup};
+use super::model::{self, Chapter, PlaybackState, Throttle, Tracks};
 use super::mpv::{Event, EventReader, Mpv};
 use super::now_playing;
+use super::previews::Previews;
+use super::segments::{self, Segments};
 use super::store;
 use super::tracker::{Save, Tracker};
 use super::PlayerHost;
@@ -43,6 +50,7 @@ const OBSERVED: &[&str] = &[
     "aid",
     "sid",
     "video-params",
+    "chapter-list",
 ];
 
 pub struct Session {
@@ -52,6 +60,11 @@ pub struct Session {
     tracker: Mutex<Tracker>,
     surface: Mutex<Option<VideoSurface>>,
     awake: Mutex<Option<WakeLock>>,
+    features: Mutex<FileState>,
+    /// Costs nothing until a preview is asked for.
+    previews: Arc<Previews>,
+    /// Follows the Settings switch.
+    previews_wanted: AtomicBool,
     /// Held while emitting. Once `stopped` is set under it, this session can
     /// never send another event, so nothing of an old file reaches the UI
     /// after the next file's events.
@@ -78,6 +91,19 @@ struct FilePayload {
 }
 
 #[derive(Clone, Serialize)]
+struct ChaptersPayload {
+    file_id: i64,
+    chapters: Vec<Chapter>,
+}
+
+#[derive(Clone, Serialize)]
+struct SegmentsPayload {
+    file_id: i64,
+    #[serde(flatten)]
+    segments: Segments,
+}
+
+#[derive(Clone, Serialize)]
 struct ErrorPayload {
     message: String,
 }
@@ -94,7 +120,9 @@ pub fn emit_closed(app: &AppHandle, file_id: i64) {
 }
 
 impl Session {
-    pub fn new(mpv: Arc<Mpv>, file_id: i64, path: String) -> Self {
+    pub fn new(mpv: Arc<Mpv>, file_id: i64, path: String, setup: Setup) -> Self {
+        let previews = Arc::new(Previews::new(path.clone()));
+        let previews_wanted = AtomicBool::new(setup.prefs.seek_previews);
         Self {
             mpv,
             file_id,
@@ -102,6 +130,9 @@ impl Session {
             tracker: Mutex::new(Tracker::new(file_id)),
             surface: Mutex::new(None),
             awake: Mutex::new(None),
+            features: Mutex::new(setup.into()),
+            previews,
+            previews_wanted,
             events: Mutex::new(()),
             stopped: AtomicBool::new(false),
         }
@@ -119,6 +150,23 @@ impl Session {
 
     pub fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
+    }
+
+    pub fn duration(&self) -> Option<f64> {
+        lock(&self.tracker).duration()
+    }
+
+    /// The seek previews, unless the user switched them off. Handed out alone,
+    /// so that waiting for a picture does not keep the session alive.
+    pub fn previews(&self) -> Option<Arc<Previews>> {
+        self.previews_wanted
+            .load(Ordering::SeqCst)
+            .then(|| Arc::clone(&self.previews))
+    }
+
+    /// An idle preview engine closes by itself, so it is not stopped here.
+    pub fn want_previews(&self, wanted: bool) {
+        self.previews_wanted.store(wanted, Ordering::SeqCst);
     }
 
     /// Starts reading mpv's events. Call before loading the file.
@@ -181,6 +229,9 @@ impl Session {
         if !self.stop(on_main_thread) {
             return false;
         }
+        // Never waits; the preview engine frees itself.
+        self.previews.stop();
+        self.save_sync(app, None);
         self.save_with(app, |tracker| {
             if tracker.is_ready() {
                 self.refresh_position(tracker);
@@ -217,6 +268,12 @@ struct EventLoop {
     started: bool,
     seeking: bool,
     at_end: bool,
+    /// The file is open, so its tracks and chapters can be read.
+    loaded: bool,
+    chapters_dirty: bool,
+    segments_dirty: bool,
+    sent_chapters: Option<Vec<Chapter>>,
+    sent_segments: Option<Segments>,
 }
 
 impl EventLoop {
@@ -234,6 +291,11 @@ impl EventLoop {
             started: false,
             seeking: false,
             at_end: false,
+            loaded: false,
+            chapters_dirty: false,
+            segments_dirty: false,
+            sent_chapters: None,
+            sent_segments: None,
         }
     }
 
@@ -258,8 +320,12 @@ impl EventLoop {
                         .emit(&self.app, "player://error", ErrorPayload { message });
                 }
                 Event::FileLoaded => {
+                    self.loaded = true;
                     self.update_duration();
+                    // Before the first list goes out, so that it shows them.
+                    self.session.apply_saved_tracks();
                     self.update_tracks();
+                    self.chapters_dirty = true;
                 }
                 Event::Seek => self.seeking = true,
                 Event::PlaybackRestart => self.playback_restarted(),
@@ -298,7 +364,12 @@ impl EventLoop {
                     self.time_dirty = true;
                 }
             }
-            "duration" => self.update_duration(),
+            "duration" => {
+                self.update_duration();
+                // Which chapters and segments make sense depends on it.
+                self.chapters_dirty = true;
+            }
+            "chapter-list" => self.chapters_dirty = true,
             "pause" => {
                 if self.session.mpv.get_flag("pause") {
                     let session = &self.session;
@@ -318,6 +389,58 @@ impl EventLoop {
             "track-list" | "aid" | "sid" => self.update_tracks(),
             "video-params" => self.update_size(),
             _ => {}
+        }
+    }
+
+    /// Sends the chapters and the intro and credits, when they change. Only
+    /// this thread sends them, so they can never arrive out of order.
+    fn update_structure(&mut self) {
+        if !self.loaded {
+            return;
+        }
+        let file_id = self.session.file_id;
+        if std::mem::take(&mut self.chapters_dirty) {
+            let duration = self.session.duration();
+            let chapters = self
+                .session
+                .mpv
+                .get_string("chapter-list")
+                .and_then(|json| {
+                    model::parse_chapters(&json, duration)
+                        .inspect_err(|error| log::warn!("unreadable chapter list: {error}"))
+                        .ok()
+                })
+                .unwrap_or_default();
+            if self.sent_chapters.as_ref() != Some(&chapters) {
+                self.sent_chapters = Some(chapters.clone());
+                self.session.emit(
+                    &self.app,
+                    "player://chapters",
+                    ChaptersPayload { file_id, chapters },
+                );
+            }
+            self.segments_dirty = true;
+        }
+        let markers = {
+            let mut state = lock(&self.session.features);
+            self.segments_dirty |= std::mem::take(&mut state.markers_changed);
+            state.markers
+        };
+        if !std::mem::take(&mut self.segments_dirty) {
+            return;
+        }
+        let chapters = self.sent_chapters.as_deref().unwrap_or_default();
+        let found = segments::detect(chapters, &markers, self.session.duration());
+        if self.sent_segments != Some(found) {
+            self.sent_segments = Some(found);
+            self.session.emit(
+                &self.app,
+                "player://segments",
+                SegmentsPayload {
+                    file_id,
+                    segments: found,
+                },
+            );
         }
     }
 
@@ -415,6 +538,8 @@ impl EventLoop {
         let now = Instant::now();
         self.session
             .save_with(&self.app, |tracker| tracker.periodic(now));
+        self.session.save_sync(&self.app, Some(now));
+        self.update_structure();
         self.send_time(now);
         if std::mem::take(&mut self.state_dirty) {
             self.send_state();

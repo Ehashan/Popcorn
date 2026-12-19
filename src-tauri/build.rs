@@ -34,6 +34,11 @@ const COMMANDS: &[&str] = &[
     "player_toggle_fullscreen",
     "player_exit_fullscreen",
     "player_set_subtitle_lift",
+    "player_get_prefs",
+    "player_set_prefs",
+    "player_set_sync",
+    "player_set_marker",
+    "player_thumbnail",
 ];
 
 fn main() {
