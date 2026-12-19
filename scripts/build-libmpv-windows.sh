@@ -151,10 +151,11 @@ unpack "markupsafe-$MARKUPSAFE_VERSION.tar.gz" "$SRC/libplacebo/3rdparty/markups
 unpack "fast_float-$FASTFLOAT_VERSION.tar.gz" "$SRC/libplacebo/3rdparty/fast_float"
 unpack "vulkan-headers-${VULKAN_HEADERS_COMMIT:0:8}.tar.gz" "$SRC/libplacebo/3rdparty/Vulkan-Headers"
 
-# mpv 0.42.0 compiles vf_d3d11vpp.c under d3d-hwaccel without d3d11_helpers.c.
-sed -i "s/if features\['d3d11'\] or features\['egl-angle-win32'\] or (features\['vulkan'\] and win32)/if features['d3d-hwaccel'] or features['d3d11'] or features['egl-angle-win32'] or (features['vulkan'] and win32)/" \
+# mpv 0.42.0 compiles vf_d3d11vpp.c under d3d-hwaccel without d3d11_helpers.c,
+# and features['d3d-hwaccel'] is only added after line 1389.
+sed -i "s/if features\['d3d11'\] or features\['egl-angle-win32'\] or (features\['vulkan'\] and win32)/if (get_option('d3d-hwaccel').allowed() and win32) or features['d3d11'] or features['egl-angle-win32'] or (features['vulkan'] and win32)/" \
   "$SRC/mpv/meson.build"
-grep -q "features\['d3d-hwaccel'\] or features\['d3d11'\]" "$SRC/mpv/meson.build" ||
+grep -q "get_option('d3d-hwaccel').allowed()" "$SRC/mpv/meson.build" ||
   die "the mpv d3d11_helpers.c patch no longer applies"
 
 # ---------------------------------------------------------------------------
