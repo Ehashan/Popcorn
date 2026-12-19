@@ -35,7 +35,10 @@ at a folder, and your movie night is ready. No account, no server, no subscripti
 - **Posters, cast and details** from [TMDB](https://www.themoviedb.org): artwork, ratings,
   genres, overview, director and cast, plus episode names and stills.
 - **Built-in player.** Plays almost any format (MKV, MP4, AVI, HEVC, AV1, 4K, HDR…) right inside
-  the app, with audio track and subtitle switching.
+  the app, with chapters, seek previews and an episode list.
+- **Audio and subtitles your way.** Popcorn remembers your tracks for each movie and show, lets
+  you fix subtitle or audio sync, and lets you style subtitles.
+- **Skip intros and credits,** with a button or automatically.
 - **Picks up where you left off.** Continue watching, resume times, "play next episode", and
   automatic watched ticks.
 - **Fast search** across titles, cast and episode names.
@@ -115,6 +118,11 @@ Click any title and press **Play**. Popcorn remembers where you stopped once you
 than a minute, and marks a title as watched at 90%. You can also mark titles watched or unwatched
 yourself.
 
+**Skipping intros and credits** works out of the box for files with named chapters, such as
+"Intro" or "End Credits". For other shows, use the player's marking menu to mark the intro and the
+start of the credits once; the marks apply to the whole season. Settings > Playback chooses
+between no button, a button, or skipping automatically.
+
 ### Keyboard shortcuts
 
 **Anywhere**
@@ -138,6 +146,10 @@ yourself.
 | <kbd>S</kbd> | Next subtitle track |
 | <kbd>A</kbd> | Next audio track |
 | <kbd>N</kbd> | Next episode |
+| <kbd>E</kbd> | Episode list |
+| <kbd>[</kbd> <kbd>]</kbd> | Previous / next chapter |
+| <kbd>Z</kbd> <kbd>X</kbd> | Subtitles earlier / later (hold <kbd>Shift</kbd> for audio) |
+| <kbd>Enter</kbd> | Skip intro or credits, when the button is shown |
 | <kbd>Esc</kbd> | Exit fullscreen / close the player |
 
 ## Privacy

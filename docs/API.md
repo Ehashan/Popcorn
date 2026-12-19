@@ -125,18 +125,23 @@ stores nothing, so cached data is never replaced by a partial result.
 
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
-| `player_open` | `fileId: number, startAt: number \| null` | [`Opened`](#opened) | `startAt` is the start position in seconds; `null` plays from the beginning. Calling it while a file is playing switches files (used for "next episode"). |
+| `player_open` | `fileId: number, startAt: number \| null, finishPrevious: boolean` | [`Opened`](#opened) | `startAt` is the start position in seconds; `null` plays from the beginning. Calling it while a file is playing switches files (used for "next episode"). With `finishPrevious`, the file being left is marked watched, for moving on during its credits. |
 | `player_close` | | | Stops playback and saves progress. |
 | `player_toggle_pause` | | | |
 | `player_seek` | `seconds: number, relative: boolean` | | Seeks by `seconds` if `relative`, otherwise to `seconds`. |
 | `player_set_volume` | `volume: number` | | `0`–`100`. |
 | `player_toggle_mute` | | | |
-| `player_set_audio` | `trackId: number` | | A track `id` from [`player://tracks`](#events). |
-| `player_set_subtitle` | `trackId: number \| null` | | `null` turns subtitles off. |
-| `player_add_subtitle` | | | Opens a native file picker (`.srt`, `.ass`, `.ssa`, `.vtt`) and loads the chosen file. |
+| `player_set_audio` | `fileId: number, trackId: number` | | A track `id` from [`player://tracks`](#events). The choice is remembered for the movie or show, and the exact track for this video. Rejects if another file is playing. |
+| `player_set_subtitle` | `fileId: number, trackId: number \| null` | | `null` turns subtitles off. Remembered like the audio track. Rejects if another file is playing. |
+| `player_add_subtitle` | `fileId: number` | | Opens a native file picker (`.srt`, `.ass`, `.ssa`, `.vtt`) and loads the chosen file, which is loaded again the next time this video plays, unless subtitles have since been turned off for the movie or show. Rejects if another file is playing. |
 | `player_toggle_fullscreen` | | `boolean` | The new fullscreen state. |
 | `player_exit_fullscreen` | | `boolean` | `true` if the window was fullscreen. |
 | `player_set_subtitle_lift` | `fraction: number` | `null` | Raises subtitles above controls that cover this share of the window height (0 to 0.5); 0 puts them back. |
+| `player_get_prefs` | | [`PlayerPrefs`](#playerprefs) | |
+| `player_set_prefs` | `prefs: PlayerPrefs` | [`PlayerPrefs`](#playerprefs) | Saves the whole object and returns it with every value brought into range. The subtitle style and the preview switch apply to a playing video at once; default languages apply from the next file. |
+| `player_set_sync` | `fileId: number, kind: "sub" \| "audio", seconds: number` | `number` | Delays subtitles or audio (negative is earlier). Returns the value used: within ±60, in steps of 0.1. Saved per file. Rejected if `fileId` is not playing. |
+| `player_set_marker` | `fileId: number, mark: "intro_start" \| "intro_end" \| "credits_start" \| "clear"` | | Marks the current position for every episode of the season; `clear` removes the season's marks. Episodes only. Rejects with the reason if the mark makes no sense. New segments arrive as [`player://segments`](#events). |
+| `player_thumbnail` | `fileId: number, seconds: number` | `ArrayBuffer` | A small frame near `seconds` for the seek bar: width and height as little-endian `u32`, then RGBA rows from the top (at most 320×180). An **empty** buffer means "busy": the request was replaced by a newer one, or was still waiting behind another, so it should not be counted as a failure. Rejects if there is none: another file is playing, previews are switched off, the video is in the separate window, or the frame itself failed or took too long. After three slow or failed requests in a row, previews stay off for that file. |
 
 The UI decides where to resume (usually `TitleDetails.play.resume_position`) and passes it as
 `startAt`.
@@ -287,6 +292,37 @@ Returned by `player_open`. Defined in [`player/mod.rs`](../src-tauri/src/player/
 |---|---|---|
 | `embedded` | `boolean` | `true` when video is drawn inside the main window; `false` when it plays in the separate fallback window. |
 | `item` | [`PlaybackItem`](#playbackitem) | |
+| `prefs` | [`PlayerPrefs`](#playerprefs) | The player settings in use. |
+| `sync` | `{ sub_delay: number, audio_delay: number }` | The sync saved for this file, in seconds. |
+
+### PlayerPrefs
+
+Defined in [`player/prefs.rs`](../src-tauri/src/player/prefs.rs). A field that is missing or
+unreadable in the saved settings falls back to its default.
+
+| Field | Type | Description |
+|---|---|---|
+| `audio_language` | `string \| null` | Preferred audio language code. `null` follows the file. |
+| `subtitle_language` | `string \| null` | A language code, `"off"`, or `null` to follow the file. |
+| `subtitle_style` | [`SubtitleStyle`](#subtitlestyle) | |
+| `skip_intro` | `"off" \| "button" \| "auto"` | Default `"button"`. |
+| `skip_credits` | `"off" \| "button" \| "auto"` | Default `"button"`. |
+| `autoplay_next` | `boolean` | Default `true`. |
+| `seek_previews` | `boolean` | Default `true`. |
+
+What is chosen for a movie or show during playback wins over the default languages.
+
+### SubtitleStyle
+
+| Field | Type | Description |
+|---|---|---|
+| `size` | `number` | Percent, 50 to 200. Default 100. |
+| `color` | `"white" \| "yellow" \| "cyan" \| "green"` | |
+| `background` | `"none" \| "shadow" \| "box"` | `"none"` is an outline only, mpv's own look. |
+| `position` | `number` | 50 to 100. 100 is the usual place; lower numbers are higher up. |
+| `restyle_ass` | `boolean` | Also restyle styled (ASS) subtitles, which otherwise only take the size. |
+
+Picture subtitles (Blu-ray, DVD) keep their own colors.
 
 ### PlaybackItem
 
@@ -308,6 +344,11 @@ Returned by `player_open`. Defined in [`player/mod.rs`](../src-tauri/src/player/
 | `season` | `number` |
 | `episode` | `number` |
 | `episode_name` | `string \| null` |
+| `still_path` | `string \| null` |
+| `backdrop_path` | `string \| null` |
+| `duration` | `number \| null` |
+
+`duration` is in seconds, and known once the episode has been played.
 
 ### Track
 
@@ -319,6 +360,10 @@ Defined in [`player/model.rs`](../src-tauri/src/player/model.rs).
 | `title` | `string \| null` | |
 | `lang` | `string \| null` | Language code, such as `eng`. |
 | `selected` | `boolean` | |
+| `forced` | `boolean` | Only meant for foreign dialogue and signs. |
+| `default` | `boolean` | The file's own preference. |
+| `external` | `boolean` | Loaded from a separate file. |
+| `image` | `boolean` | A picture subtitle, which cannot be restyled. |
 
 ## Events
 
@@ -329,12 +374,17 @@ Defined in [`player/model.rs`](../src-tauri/src/player/model.rs).
 | `player://state` | `{ state: "playing" \| "paused" \| "buffering", volume: number, muted: boolean }` | When any of these values changes. |
 | `player://time` | `{ position: number, duration: number \| null }` | While playing, at most every 250 ms. |
 | `player://tracks` | `{ audio: Track[], subtitles: Track[] }` | When the track list or selection changes. See [`Track`](#track). |
+| `player://chapters` | `{ file_id: number, chapters: { time: number, title: string \| null }[] }` | Once the file has opened, and again only if they change. Empty if there are none (fewer than two count as none). |
+| `player://segments` | `{ file_id: number, intro: { start, end } \| null, credits: { start, end } \| null, scene_after: boolean }` | When the file has opened, and whenever chapters, marks or duration change it. With `scene_after`, something follows the credits, starting at `credits.end`. |
 | `player://ended` | `{ file_id: number }` | At the end of a file. The last frame stays on screen. |
 | `player://error` | `{ message: string }` | A playback error, as a user-facing message. |
 | `player://closed` | `{ file_id: number }` | Playback was closed from the native side (the fallback window). |
 | `player://remote` | `{ action: "next" }` | A media key or Control Center asked for the next episode. Play, pause and seeking are handled in Rust. |
 | `onboarding://drop` | `{ over: boolean, path: string \| null, error: string \| null }` | Only before onboarding is finished: something is dragged over the window (`over`), or a dropped folder became the media folder (`path`) and is being scanned. |
 | `menu://command` | `string` | A menu bar item was chosen; the payload is its id (see `src-tauri/src/menu.rs`). |
+
+`player://chapters` and `player://segments` may arrive before `player_open` resolves. Match them
+by `file_id`.
 
 ## Embedded playback in the UI
 
