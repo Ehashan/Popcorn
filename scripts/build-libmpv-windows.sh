@@ -81,6 +81,22 @@ cp /mingw64/lib/libiconv.a "$PREFIX/lib/"
 cp "$(g++ -print-file-name=libstdc++.a)" "$PREFIX/lib/"
 cp "$(gcc -print-file-name=libwinpthread.a)" "$PREFIX/lib/"
 cp /mingw64/include/zlib.h /mingw64/include/zconf.h /mingw64/include/iconv.h "$PREFIX/include/"
+# Shadow MSYS2's /mingw64/lib/pkgconfig/zlib.pc so Meson/FFmpeg never resolve
+# dependency('zlib') to /mingw64/lib/libz.dll.a (libz-1.dll).
+PREFIX_WIN="$(cygpath -m "$PREFIX" 2>/dev/null || echo "$PREFIX")"
+ZLIB_VERSION="$(PKG_CONFIG_LIBDIR=/mingw64/lib/pkgconfig pkgconf --modversion zlib)"
+cat >"$PREFIX/lib/pkgconfig/zlib.pc" <<EOF
+prefix=$PREFIX_WIN
+exec_prefix=\${prefix}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: zlib
+Description: zlib compression library (static)
+Version: $ZLIB_VERSION
+Libs: -L\${libdir} -lz
+Cflags: -I\${includedir}
+EOF
 
 export PATH="$TOOLS:/mingw64/bin:/usr/bin:/bin"
 export PKG_CONFIG="$TOOLS/pkg-config"
@@ -259,8 +275,8 @@ strip --strip-unneeded "$OUT_DLL"
 
 log "Verifying DLL imports"
 objdump -p "$OUT_DLL" | grep -i "DLL Name:"
-bad="$(objdump -p "$OUT_DLL" | awk '/DLL Name:/{print $3}' |
-  grep -iE '^(zlib|libiconv|libwinpthread|libgcc|libstdc\+\+|libass|libav|libplacebo|libdav1d|libfreetype|libfribidi|libharfbuzz)' || true)"
+bad="$(objdump -p "$OUT_DLL" | awk '/DLL Name:/{print $3}' | tr -d '\r' |
+  grep -viE '^(api-ms-win-.*|ext-ms-win-.*|(advapi32|avrt|bcrypt|cfgmgr32|comctl32|comdlg32|d3d11|d3d9|dwmapi|dxgi|gdi32|imm32|kernel32|kernelbase|msvcrt|ntdll|ole32|oleaut32|opengl32|setupapi|shcore|shell32|shlwapi|ucrtbase|user32|uxtheme|version|winmm|ws2_32)\.dll)$' || true)"
 [[ -z "$bad" ]] || die "libmpv-2.dll links to non-system DLLs:
 $bad"
 
