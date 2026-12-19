@@ -1,6 +1,6 @@
 [package]
 name = "popcorn"
-version = "0.2.1"
+version = "0.3.0"
 description = "A lightweight local movie and TV library with a built-in player"
 license = "GPL-3.0-only"
 edition = "2021"
