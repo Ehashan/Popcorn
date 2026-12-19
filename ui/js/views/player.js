@@ -2,7 +2,18 @@
 // so the screen underneath keeps its scroll position while a video plays.
 
 import { api, listen } from '../api.js';
-import { artwork, button, episodeCode, formatTime, h, icon, iconButton } from '../dom.js';
+import {
+  artwork,
+  button,
+  episodeCode,
+  formatTime,
+  h,
+  icon,
+  iconButton,
+  progressBar,
+  progressRatio,
+  resumeAt,
+} from '../dom.js';
 import { state } from '../state.js';
 import { toast, toastError } from '../components/toast.js';
 
@@ -197,7 +208,7 @@ export function closePlayer() {
 }
 
 async function escape(s) {
-  if (s.ui.closeMenu()) return;
+  if (s.ui.closeMenu() || s.ui.closeEpisodes()) return;
   let wasFullscreen = false;
   try {
     wasFullscreen = await api.playerExitFullscreen();
@@ -310,9 +321,15 @@ export function playerKey(event) {
     },
     m: toggleMute,
     f: toggleFullscreen,
+    ...(event.target === s.ui.el || event.target.classList.contains('player-surface')
+      ? { Enter: toggleFullscreen }
+      : {}),
     s: () => cycleTrack(s, 'subtitles'),
     a: () => cycleTrack(s, 'audio'),
     n: () => playNext(s),
+    e: () => {
+      if (s.item?.season != null) s.ui.toggleEpisodes();
+    },
   };
   const action = actions[key];
   if (!action) return;
@@ -355,6 +372,10 @@ function buildUi(s) {
   let idleTimer;
   let flashTimer;
   let menu = null;
+  let epOpen = false;
+  let epLoading = false;
+  let showData = null;
+  let epSeason = null;
   let scrubbing = null;
   let overControls = false;
   let pointer = '';
@@ -399,6 +420,11 @@ function buildUi(s) {
     onClick: () => seekBy(s, 10),
   });
   const nextButton = iconButton('next', 'Next episode (N)', { onClick: () => playNext(s) });
+  const episodesButton = iconButton('episodes', 'Episodes (E)', {
+    'aria-haspopup': 'dialog',
+    'aria-expanded': 'false',
+    onClick: () => toggleEpisodes(),
+  });
   const muteButton = iconButton('volume', 'Mute (M)', { onClick: toggleMute });
   const volume = h('input', {
     type: 'range',
@@ -418,6 +444,24 @@ function buildUi(s) {
   const fullscreenButton = iconButton('fullscreen', 'Fullscreen (F)', {
     onClick: toggleFullscreen,
   });
+  const epTitle = h('span', { class: 'ep-drawer-title', text: 'Episodes' });
+  const epClose = iconButton('close', 'Close episodes (Esc)', {
+    onClick: () => closeEpisodes(),
+  });
+  const epTabs = h('div', { class: 'ep-drawer-tabs seg', role: 'tablist', hidden: true });
+  const epList = h('ul', { class: 'ep-drawer-list' });
+  const epDrawer = h(
+    'aside',
+    {
+      class: 'ep-drawer',
+      role: 'dialog',
+      'aria-label': 'Episodes',
+      hidden: true,
+    },
+    h('div', { class: 'ep-drawer-head' }, epTitle, epClose),
+    epTabs,
+    epList,
+  );
   const menuBox = h('div', { class: 'menu', role: 'menu', hidden: true });
 
   const top = h(
@@ -436,6 +480,7 @@ function buildUi(s) {
       clock,
       h('span', { class: 'spacer' }),
       nextButton,
+      episodesButton,
       subtitleButton,
       audioButton,
       fullscreenButton,
@@ -481,7 +526,7 @@ function buildUi(s) {
   const surface = h('div', {
     class: 'player-surface',
     onClick: () => {
-      if (!closeMenu() && s.embedded) togglePause(s);
+      if (!closeMenu() && !closeEpisodes() && s.embedded) togglePause(s);
     },
     onDblclick: () => {
       if (s.embedded) toggleFullscreen();
@@ -502,13 +547,14 @@ function buildUi(s) {
     top,
     bottom,
     menuBox,
+    epDrawer,
     countdownCard,
   );
 
   // The controls stay while they are in use, while loading and at the end.
   // A pause alone does not keep them: like other Mac players, they go once
   // the mouse rests.
-  const pinned = () => menu || scrubbing !== null || overControls || s.loading || s.ended;
+  const pinned = () => menu || epOpen || scrubbing !== null || overControls || s.loading || s.ended;
 
   /** Keeps subtitles above the controls while they are shown. */
   function liftSubtitles() {
@@ -568,7 +614,7 @@ function buildUi(s) {
   });
   // Only the controls themselves count, not the shaded space around them, or
   // a mouse resting low on the video would keep them forever.
-  for (const part of [back, seek, controls, menuBox, countdownCard]) {
+  for (const part of [back, seek, controls, menuBox, epDrawer, countdownCard]) {
     part.addEventListener('pointerenter', () => {
       overControls = true;
     });
@@ -704,10 +750,167 @@ function buildUi(s) {
     );
     if (focused) menuBox.querySelector(`[data-menu-key="${focused}"]`)?.focus();
   }
+  const seasonLabel = (season) =>
+    season.name || (season.number === 0 ? 'Specials' : `Season ${season.number}`);
+
+  function renderEpisodes() {
+    if (!epOpen) return;
+    if (epLoading && (!showData || showData.id !== s.item?.title_id)) {
+      epTitle.textContent = s.item?.title || 'Episodes';
+      epTabs.hidden = true;
+      epList.replaceChildren(h('li', { class: 'ep-drawer-empty', text: 'Loading episodes…' }));
+      return;
+    }
+    const seasons = showData?.seasons ?? [];
+    epTitle.textContent = showData?.title || s.item?.title || 'Episodes';
+    if (!seasons.length) {
+      epTabs.hidden = true;
+      epList.replaceChildren(h('li', { class: 'ep-drawer-empty', text: 'No episodes found.' }));
+      return;
+    }
+    const numbers = seasons.map((season) => season.number);
+    if (!numbers.includes(epSeason)) {
+      epSeason = numbers.includes(s.item?.season) ? s.item.season : numbers[0];
+    }
+    epTabs.hidden = seasons.length < 2;
+    epTabs.replaceChildren(
+      ...seasons.map((season) =>
+        h('button', {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': String(season.number === epSeason),
+          'aria-pressed': String(season.number === epSeason),
+          text: seasonLabel(season),
+          onClick: () => {
+            epSeason = season.number;
+            renderEpisodes();
+          },
+        }),
+      ),
+    );
+    const current = seasons.find((season) => season.number === epSeason) ?? seasons[0];
+    epList.replaceChildren(
+      ...current.episodes.map((ep) => {
+        const playing = ep.file_id === s.item?.file_id;
+        const code = episodeCode(ep.season, ep.episode);
+        const name = ep.name || `Episode ${ep.episode}`;
+        const resume = resumeAt(ep.position, ep.duration);
+        const meta = [
+          playing ? 'Playing' : null,
+          !playing && resume ? `Resume ${formatTime(resume)}` : null,
+          ep.duration ? `${Math.round(ep.duration / 60)} min` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        return h(
+          'li',
+          {},
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'ep-drawer-item',
+              'aria-current': playing ? 'true' : null,
+              onClick: () => {
+                if (playing) {
+                  closeEpisodes();
+                  return;
+                }
+                closeEpisodes();
+                hideCountdown(s);
+                load(s, ep.file_id, resume);
+              },
+            },
+            h(
+              'span',
+              { class: 'ep-drawer-thumb' },
+              artwork(ep.still_path, code, {
+                caption: false,
+                wide: true,
+                seed: `${showData.title} ${code}`,
+              }),
+              h('span', { class: 'ep-drawer-num', text: String(ep.episode) }),
+              ep.watched && h('span', { class: 'badge-done', title: 'Watched' }, icon('check')),
+              !ep.watched &&
+                ep.position > 0 &&
+                progressBar(progressRatio(ep.position, ep.duration)),
+            ),
+            h(
+              'span',
+              { class: 'ep-drawer-info' },
+              h('span', { class: 'ep-drawer-code', text: code }),
+              h('span', { class: 'ep-drawer-name', text: name }),
+              meta && h('span', { class: `ep-drawer-meta${playing ? ' is-playing' : ''}`, text: meta }),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
+  async function fetchEpisodes() {
+    const titleId = s.item?.title_id;
+    if (titleId == null) return;
+    epLoading = true;
+    renderEpisodes();
+    try {
+      const data = await api.getTitle(titleId);
+      if (session !== s || s.item?.title_id !== titleId) return;
+      showData = data;
+    } catch (error) {
+      if (session === s && epOpen) toastError(error);
+    } finally {
+      if (session === s && s.item?.title_id === titleId) {
+        epLoading = false;
+        renderEpisodes();
+        if (epOpen) {
+          epList.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    }
+  }
+
+  function toggleEpisodes() {
+    if (s.item?.season == null) return;
+    if (epOpen) {
+      closeEpisodes();
+      return;
+    }
+    closeMenu();
+    epOpen = true;
+    epSeason = s.item.season;
+    episodesButton.setAttribute('aria-expanded', 'true');
+    epDrawer.hidden = false;
+    if (showData?.id !== s.item.title_id) showData = null;
+    renderEpisodes();
+    (
+      epList.querySelector('[aria-current="true"]') ??
+      epList.querySelector('button') ??
+      epClose
+    ).focus({ preventScroll: true });
+    epList.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    wake();
+    fetchEpisodes();
+  }
+
+  /** Returns whether the episodes drawer was open. */
+  function closeEpisodes() {
+    if (!epOpen) return false;
+    const hadFocus = epDrawer.contains(document.activeElement);
+    if (epDrawer.matches(':hover')) overControls = false;
+    epOpen = false;
+    epDrawer.hidden = true;
+    episodesButton.setAttribute('aria-expanded', 'false');
+    if (hadFocus) episodesButton.focus({ preventScroll: true });
+    hideLater();
+    return true;
+  }
+
   function toggleMenu(kind, opener) {
     const reopen = menu?.kind !== kind;
     closeMenu();
     if (!reopen) return;
+    closeEpisodes();
     menu = { kind, opener };
     opener.setAttribute('aria-expanded', 'true');
     menuBox.hidden = false;
@@ -728,11 +931,14 @@ function buildUi(s) {
     if (hadFocus) opener.focus({ preventScroll: true });
     return true;
   }
-  /** Up and down move through an open menu instead of changing the volume. */
+  /** Up and down move through an open menu or episode list instead of changing the volume. */
   function menuKey(event) {
-    if (!menu || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return false;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
+    const container = menu ? menuBox : epOpen ? epList : null;
+    if (!container) return false;
     event.preventDefault();
-    const items = [...menuBox.querySelectorAll('button')];
+    const items = [...container.querySelectorAll('button')];
+    if (!items.length) return true;
     const index = items.indexOf(document.activeElement);
     const step = event.key === 'ArrowDown' ? 1 : -1;
     items[(index + step + items.length) % items.length]?.focus();
@@ -784,6 +990,7 @@ function buildUi(s) {
   /** Redraws everything for a new file, or while one is loading. */
   function reset() {
     closeMenu();
+    closeEpisodes();
     scrubbing = null;
     tooltip.hidden = true;
     const { item } = s;
@@ -795,6 +1002,7 @@ function buildUi(s) {
     subtitle.textContent = episode.join(' · ');
     externalTitle.textContent = [item?.title, ...episode].filter(Boolean).join(' · ');
     nextButton.hidden = !item?.next;
+    episodesButton.hidden = item?.season == null;
     const separate = s.embedded === false;
     el.classList.toggle('external', separate);
     el.classList.toggle('opening', s.embedded === null);
@@ -836,6 +1044,8 @@ function buildUi(s) {
     flash,
     pulse,
     closeMenu,
+    toggleEpisodes,
+    closeEpisodes,
     menuKey,
     destroy: () => {
       clearTimeout(idleTimer);
