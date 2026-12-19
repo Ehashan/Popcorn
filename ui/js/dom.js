@@ -75,6 +75,9 @@ const ICONS = {
     ['rect', { x: 2.5, y: 6, width: 19, height: 12, rx: 2.5 }],
     'M6.5 10h1M10.5 10h1M14.5 10h1M8 14h8',
   ],
+  episodes: [['rect', { x: 3, y: 4.5, width: 18, height: 11, rx: 2.5 }], 'M7 19.5h10', solid('M10.3 7.3v5.4l4.4-2.7z')],
+  chapters: ['M9 6.5h11M9 12h11M9 17.5h11', 'M4 6.5h1M4 12h1M4 17.5h1'],
+  flag: ['M6 20.5V4', 'M6 5h11.5l-2.7 4 2.7 4H6'],
   moon: ['M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z'],
 };
 

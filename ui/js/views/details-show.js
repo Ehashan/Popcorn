@@ -1,6 +1,5 @@
 import { api } from '../api.js';
 import {
-  artwork,
   button,
   episodeCode,
   formatSize,
@@ -8,8 +7,6 @@ import {
   h,
   icon,
   iconButton,
-  progressBar,
-  progressRatio,
   resumeAt,
 } from '../dom.js';
 import {
@@ -19,10 +16,8 @@ import {
   revealButton,
   titleActions,
 } from '../components/details-parts.js';
+import { episodeStill, episodeTitle, seasonName } from '../components/episode-item.js';
 import { attempt } from '../components/toast.js';
-
-const seasonName = (season) =>
-  season.name || (season.number === 0 ? 'Specials' : `Season ${season.number}`);
 
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
@@ -53,7 +48,7 @@ function playActions(show, ctx) {
 
 function episodeRow(show, episode, ctx) {
   const resume = resumeAt(episode.position, episode.duration);
-  const name = episode.name || `Episode ${episode.episode}`;
+  const name = episodeTitle(episode);
   const code = episodeCode(episode.season, episode.episode);
   const facts = [
     resume && `Resume from ${formatTime(resume)}`,
@@ -101,21 +96,7 @@ function episodeRow(show, episode, ctx) {
         dataset: { focusKey: `episode:${episode.file_id}`, navItem: '' },
         onClick: () => ctx.play(episode.file_id, resume),
       },
-      h(
-        'span',
-        { class: 'ep-still' },
-        // Without a still, each episode still gets artwork of its own.
-        artwork(episode.still_path, code, {
-          caption: false,
-          wide: true,
-          seed: `${show.title} ${code}`,
-        }),
-        h('span', { class: 'ep-num', text: String(episode.episode) }),
-        h('span', { class: 'play-hover' }, icon('play')),
-        !episode.watched &&
-          episode.position > 0 &&
-          progressBar(progressRatio(episode.position, episode.duration)),
-      ),
+      episodeStill(show.title, episode),
       h(
         'span',
         { class: 'ep-text' },
