@@ -142,7 +142,7 @@ between no button, a button, or skipping automatically.
 | <kbd>←</kbd> <kbd>→</kbd> | Back / forward 10 seconds (hold <kbd>Shift</kbd> for 60) |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Volume up / down |
 | <kbd>M</kbd> | Mute |
-| <kbd>F</kbd> | Fullscreen |
+| <kbd>F</kbd> | Fullscreen (on Windows also <kbd>F11</kbd>, everywhere in the app) |
 | <kbd>S</kbd> | Next subtitle track |
 | <kbd>A</kbd> | Next audio track |
 | <kbd>N</kbd> | Next episode |

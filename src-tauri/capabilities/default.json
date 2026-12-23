@@ -10,6 +10,8 @@
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
     "core:window:allow-set-theme",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-is-maximized",
     "core:window:allow-internal-toggle-maximize",
     "allow-app-info",
     "allow-get-settings",

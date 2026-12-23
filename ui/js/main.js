@@ -2,7 +2,14 @@
 
 import { api, errorMessage, listen } from './api.js';
 import { button, h, icon } from './dom.js';
-import { IS_MAC, isBackShortcut, MOD_KEY, OS_CLASS } from './platform.js';
+import {
+  APP_CONTROLS_FULLSCREEN,
+  IS_MAC,
+  isBackShortcut,
+  isFullscreenShortcut,
+  MOD_KEY,
+  OS_CLASS,
+} from './platform.js';
 import { state } from './state.js';
 import { currentTheme, syncWindowTheme, THEME_CHANGED, toggleTheme } from './theme.js';
 import { moveFocus } from './components/keyboard-nav.js';
@@ -302,7 +309,19 @@ function stepHero(event) {
   return true;
 }
 
+/** Escape: out of full screen first, then back. */
+async function leaveFullscreenOrGoBack() {
+  const wasFullscreen = APP_CONTROLS_FULLSCREEN && (await api.playerExitFullscreen());
+  if (!wasFullscreen) back();
+}
+
 function onKeyDown(event) {
+  // Works everywhere, even over a dialog.
+  if (isFullscreenShortcut(event)) {
+    event.preventDefault();
+    if (!event.repeat) api.playerToggleFullscreen().catch(toastError);
+    return;
+  }
   if (playerActive()) {
     playerKey(event);
     return;
@@ -340,7 +359,7 @@ function onKeyDown(event) {
     return;
   } else if (event.key === 'Escape') {
     event.preventDefault();
-    if (!event.repeat) back();
+    if (!event.repeat) leaveFullscreenOrGoBack().catch(toastError);
   } else if (!event.target.matches('input, select') && !stepHero(event)) {
     moveFocus(event);
   }

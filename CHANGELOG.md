@@ -31,6 +31,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Windows: closing a video no longer leaves the library stuck in fullscreen. <kbd>F11</kbd> and
+  <kbd>Esc</kbd> now work there too, and a video opened in a maximized window fills the screen.
 - Subtitles no longer rest lower after the player controls have been shown once.
 
 ## [0.2.1] - 2026-11-28

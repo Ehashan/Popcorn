@@ -2,7 +2,7 @@
 
 import { api, errorMessage } from '../api.js';
 import { button, h, icon } from '../dom.js';
-import { MOD_KEY, SHIFT_KEY, THIS_COMPUTER } from '../platform.js';
+import { APP_CONTROLS_FULLSCREEN, MOD_KEY, SHIFT_KEY, THIS_COMPUTER } from '../platform.js';
 import { pref, setPref } from '../prefs.js';
 import { state } from '../state.js';
 import { currentTheme, setTheme, THEME_CHANGED } from '../theme.js';
@@ -37,6 +37,9 @@ const SECTIONS = [
 ];
 const sectionOf = (id) => SECTIONS.find((section) => section.id === id);
 
+/** macOS has its own key for this. */
+const FULLSCREEN_KEYS = APP_CONTROLS_FULLSCREEN ? [['Full screen', ['F11']]] : [];
+
 /** The keys the app really handles: main.js, views/player.js and platform/macos/menu.rs. */
 const SHORTCUTS = [
   [
@@ -45,6 +48,7 @@ const SHORTCUTS = [
       ['Search', [MOD_KEY, 'K']],
       ['Home, Movies, TV Shows', [MOD_KEY, '1 2 3']],
       ['Go back', ['Esc']],
+      ...FULLSCREEN_KEYS,
       ['Open settings', [MOD_KEY, ',']],
       ['Rescan library', [MOD_KEY, 'R']],
       ['Switch theme', [SHIFT_KEY, MOD_KEY, 'L']],
@@ -59,7 +63,7 @@ const SHORTCUTS = [
       ['Back or forward 1 minute', [SHIFT_KEY, '←', '→']],
       ['Volume up or down', ['↑', '↓']],
       ['Mute', ['M']],
-      ['Full screen', ['F']],
+      ['Full screen', APP_CONTROLS_FULLSCREEN ? ['F', 'F11'] : ['F']],
       ['Next subtitle track', ['S']],
       ['Next audio track', ['A']],
       ['Subtitles earlier or later', ['Z', 'X'], 'In steps of 0.1 seconds.'],
@@ -68,7 +72,7 @@ const SHORTCUTS = [
       ['Skip the intro or credits', ['↩'], 'While the Skip button is showing.'],
       ['Episode list', ['E'], 'For TV shows.'],
       ['Next episode', ['N']],
-      ['Close the player', ['Esc']],
+      ['Leave full screen, then close the player', ['Esc']],
     ],
   ],
 ];

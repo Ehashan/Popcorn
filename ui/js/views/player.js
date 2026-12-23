@@ -2,8 +2,8 @@
 // so the screen underneath keeps its scroll position while a video plays.
 // This file runs the session; the parts on screen are in `../player/`.
 
-import { api, listen } from '../api.js';
-import { isBackShortcut } from '../platform.js';
+import { api, appWindow, listen } from '../api.js';
+import { APP_CONTROLS_FULLSCREEN, isBackShortcut } from '../platform.js';
 import { state } from '../state.js';
 import { toast, toastError } from '../components/toast.js';
 import { buildUi } from '../player/controls.js';
@@ -38,6 +38,8 @@ const DEFAULT_PREFS = {
 
 let session = null;
 let onClosed = () => {};
+/** Resolves once the window is back to how it was before the last video. */
+let windowRestored = Promise.resolve();
 /** Survives from one video to the next; Rust reports the real values. */
 const sound = { volume: 100, muted: false };
 
@@ -167,6 +169,7 @@ export function openPlayer(fileId, startAt = null) {
     status: 'buffering',
     prefs: DEFAULT_PREFS,
     returnFocus: document.activeElement,
+    windowBefore: readWindow(),
   };
   s.senders = {
     sub: syncSender(s, 'sub'),
@@ -182,6 +185,36 @@ export function openPlayer(fileId, startAt = null) {
   setBackgroundInert(true);
   s.ui.el.focus({ preventScroll: true });
   load(s, fileId, startAt);
+}
+
+/** How the window was before the video, or null where the system manages it. */
+async function readWindow() {
+  if (!APP_CONTROLS_FULLSCREEN) return null;
+  await windowRestored;
+  try {
+    const [fullscreen, maximized] = await Promise.all([
+      appWindow.isFullscreen(),
+      appWindow.isMaximized(),
+    ]);
+    return { fullscreen, maximized };
+  } catch {
+    return null;
+  }
+}
+
+/** A maximized window keeps its title bar and the taskbar; a video should not. */
+async function fillScreen(s) {
+  const before = await s.windowBefore;
+  if (!before?.maximized || before.fullscreen || session !== s) return;
+  if (!(await appWindow.isFullscreen()) && session === s) await api.playerToggleFullscreen();
+}
+
+/** Leaves full screen with the video, unless the app was in it before. */
+async function restoreWindow(s) {
+  // A video in its own window never changed this one.
+  if (!s.embedded) return;
+  const before = await s.windowBefore;
+  if (before && !before.fullscreen) await api.playerExitFullscreen();
 }
 
 /** What the overlay can ask of the session. */
@@ -289,6 +322,7 @@ async function load(s, fileId, startAt, finishPrevious = false) {
     if (!session) run(api.playerClose());
     return;
   }
+  const first = !s.item;
   s.loading = false;
   s.item = result.item;
   s.embedded = result.embedded;
@@ -299,6 +333,8 @@ async function load(s, fileId, startAt, finishPrevious = false) {
   s.ui.reset();
   s.ui.wake();
   evaluate(s, false);
+  // Only once: whoever leaves full screen does not want it back every episode.
+  if (first && s.embedded) run(fillScreen(s));
 }
 
 /**
@@ -435,6 +471,7 @@ function teardown(s, settled = Promise.resolve()) {
   if (session !== s) return;
   session = null;
   state.playing = false;
+  windowRestored = run(restoreWindow(s));
   s.ui.destroy();
   document.documentElement.classList.remove('playing', 'player-open');
   setBackgroundInert(false);

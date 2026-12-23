@@ -9,6 +9,12 @@ export const listen = (event, handler) =>
 
 export const fileUrl = (path) => (path ? tauri().core.convertFileSrc(path) : null);
 
+/** The state of the main window. */
+export const appWindow = {
+  isFullscreen: () => tauri().window.getCurrentWindow().isFullscreen(),
+  isMaximized: () => tauri().window.getCurrentWindow().isMaximized(),
+};
+
 /** Failed commands reject with a friendly string. */
 export const errorMessage = (error) =>
   typeof error === 'string' ? error : (error?.message ?? 'Something went wrong.');
