@@ -57,3 +57,21 @@ function SelectedFile {
 function CloseExplorer {
   foreach ($window in @((New-Object -ComObject Shell.Application).Windows())) { $window.Quit() }
 }
+
+# WebView2 may ignore the environment variable in a program that runs as an
+# administrator, as everything does in CI. The policy works there too. Web
+# views left over from an earlier start would keep their old arguments.
+function AllowDebugging([int]$port) {
+  Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  foreach ($root in "HKLM:", "HKCU:") {
+    $key = "$root\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+    [void](New-Item $key -Force)
+    [void](New-ItemProperty $key -Name "popcorn.exe" -Value "--remote-debugging-port=$port" -Force)
+  }
+}
+function WebViewState {
+  Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' OR Name='popcorn.exe'" |
+    ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }
+  Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -ge 9000 -and $_.LocalPort -lt 10000 } |
+    ForEach-Object { "listening: $($_.LocalAddress):$($_.LocalPort)" }
+}

@@ -60,7 +60,11 @@ async function start() {
     const list = await fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.json(), () => []);
     page = list.find((target) => target.type === 'page');
   }
-  if (!page) throw new Error('The page never offered its debugging port');
+  if (!page) {
+    await picture('no-debugging-port');
+    console.log(await windows('WebViewState'));
+    throw new Error('The page never offered its debugging port');
+  }
   socket = new WebSocket(page.webSocketDebuggerUrl);
   pending = new Map();
   socket.onmessage = ({ data }) => {
@@ -176,6 +180,7 @@ async function check(name, test) {
 // ---- The tests ---------------------------------------------------------------
 
 await windows(`. '${path.resolve(import.meta.dirname, 'test-desktop.ps1')}'`);
+await windows(`AllowDebugging ${PORT}`);
 const db = new DatabaseSync(DATA);
 const setting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
 setting.run('media_folder', clips);
