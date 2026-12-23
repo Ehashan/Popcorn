@@ -7,6 +7,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - **Remembered tracks:** the audio and subtitle choice is kept for each movie or show, including
@@ -87,6 +89,7 @@ First public release.
 - Slim libmpv build from pinned, checksummed sources; a DMG under 50 MB for Apple Silicon and
   macOS 13 or newer; and a GitHub Actions release workflow.
 
-[Unreleased]: https://github.com/dizzpy/Popcorn/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/dizzpy/Popcorn/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/dizzpy/Popcorn/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/dizzpy/Popcorn/compare/v0.1.0...v0.2.1
 [0.1.0]: https://github.com/dizzpy/Popcorn/releases/tag/v0.1.0
