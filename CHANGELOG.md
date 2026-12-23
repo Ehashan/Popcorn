@@ -7,6 +7,36 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Remembered tracks:** the audio and subtitle choice is kept for each movie or show, including
+  "subtitles off". Settings > Playback sets the languages for titles you haven't chosen yet.
+- **Sync:** move subtitles or audio earlier or later in 0.1 s steps. Remembered for each video.
+- **Subtitle style:** size, color, background and position, in the player and in Settings.
+- **Chapters:** marks on the seek bar with their names, a chapter list, and keys to jump.
+- **Skip Intro and Skip Credits:** each can be off, a button, or automatic. They use named
+  chapters, or an intro and credits you mark once for a season.
+- **Episode list** inside the player, with season picker, images and progress.
+- **Seek previews:** a small picture of the video under the pointer on the seek bar.
+- **Autoplay next episode** switch.
+- **Windows (x64) support**, with `.exe` and `.msi` installers. Contributed by
+  [@Ehashan](https://github.com/Ehashan). Seek previews and media keys are macOS only for now.
+
+### Changed
+
+- The next-episode card shows the episode's image, appears when the credits start if they are
+  known, and plays the next episode only at the real end, so scenes after the credits are not
+  cut off.
+- Leaving an episode during its credits for the next one marks it watched.
+
+### Fixed
+
+- Windows: closing a video no longer leaves the library stuck in fullscreen. <kbd>F11</kbd> and
+  <kbd>Esc</kbd> now work there too.
+- <kbd>Enter</kbd> in the player goes in and out of fullscreen when there is nothing to skip.
+- The player no longer jumps sideways while the episode list opens.
+- Subtitles no longer rest lower after the player controls have been shown once.
+
 ## [0.2.1] - 2026-11-28
 
 ### Added

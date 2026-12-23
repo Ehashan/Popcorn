@@ -70,6 +70,12 @@
   --c-on-art: 240 238 233;   /* text and icons */
   --c-art-shade: 16 16 17;   /* darkening behind them */
 
+  /* ── Subtitle colors: keep equal to what player/style.rs gives mpv ── */
+  --sub-white: #FFFFFF;
+  --sub-yellow: #FFE14D;
+  --sub-cyan: #6FE8FF;
+  --sub-green: #8CF58C;
+
   /* ── TMDB mark ── */
   --c-tmdb-start: 144 206 161;
   --c-tmdb-end: 1 180 228;
@@ -165,3 +171,7 @@
 .face-p4 { --face-a: var(--face4-a); --face-b: var(--face4-b); }
 .face-p5 { --face-a: var(--face5-a); --face-b: var(--face5-b); }
 .face-p6 { --face-a: var(--face6-a); --face-b: var(--face6-b); }
+.sub-color-white { --sub-color: var(--sub-white); }
+.sub-color-yellow { --sub-color: var(--sub-yellow); }
+.sub-color-cyan { --sub-color: var(--sub-cyan); }
+.sub-color-green { --sub-color: var(--sub-green); }

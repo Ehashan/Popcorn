@@ -54,7 +54,8 @@ not every feature will fit, but every idea is read.
 
 ### Requirements
 
-- A Mac with Apple Silicon, macOS 13 or newer
+- A Mac with Apple Silicon, macOS 13 or newer (for Windows, see
+  [Windows installers](README.md#windows-installers))
 - Xcode Command Line Tools: `xcode-select --install`
 - Rust (stable), via [rustup](https://rustup.rs)
 - The Tauri CLI: `cargo install tauri-cli --version "^2" --locked`
@@ -67,7 +68,7 @@ git clone https://github.com/dizzpy/Popcorn.git
 cd Popcorn
 
 # Build the slim libmpv into build/ (takes a few minutes the first time)
-scripts/build-libmpv.sh
+packaging/macos/build-libmpv.sh
 
 # Run the app in development mode
 POPCORN_LIBMPV="$PWD/build/prefix/lib/libmpv.2.dylib" cargo tauri dev
@@ -86,6 +87,7 @@ the app to see the change.
 | `src-tauri/src/library/` | File name parsing, grouping into shows, scanning, watching, search |
 | `src-tauri/src/tmdb/` | TMDB client, matching, metadata and image cache |
 | `src-tauri/src/player/` | libmpv bindings, embedding the video, playback session |
+| `src-tauri/src/platform/` | Everything that differs between macOS and Windows |
 | `src-tauri/src/db/` | SQLite schema, migrations and queries |
 | `ui/js/views/` | One file per screen |
 | `ui/js/components/` | Shared UI pieces |
@@ -94,11 +96,11 @@ the app to see the change.
 
 ## Making a change
 
-1. Fork the repository and create a branch from `main`:
+1. Fork the repository and create a branch from `development`:
    `git checkout -b fix-season-folder-parsing`.
 2. Make your change, with tests where it makes sense.
 3. Run the [checks](#testing).
-4. Commit with a clear message (see below) and open a pull request.
+4. Commit with a clear message (see below) and open a pull request into `development`.
 
 ### Commit messages
 
@@ -118,12 +120,12 @@ Popcorn's main goals are a **small, fast and simple app**. Changes are judged wi
 
 ### General
 
-- **Keep it light.** The packaged app must stay under 50 MB (`scripts/package.sh` enforces this).
+- **Keep it light.** The packaged app must stay under 50 MB (`packaging/macos/package.sh` enforces this).
   Please open an issue before adding a new dependency, Rust crate or JavaScript library.
 - **Never modify the user's files.** Popcorn only reads the media folder.
 - **Keep it offline-first.** Everything except fetching new metadata must work without internet.
-- **Keep platform code isolated** behind `#[cfg(target_os = "macos")]`, so other platforms can
-  be added later.
+- **Keep platform code isolated** in `src-tauri/src/platform/` and `ui/js/platform.js`. Features
+  are written once, for every system. `scripts/check-platform.sh` fails otherwise.
 
 ### Rust
 
@@ -151,7 +153,8 @@ whenever a command, event or returned field changes.
 
 ## Testing
 
-Run these before opening a pull request. CI runs the Rust checks on every release.
+Run these before opening a pull request. CI runs them on macOS and Windows for every
+pull request.
 
 ```sh
 cd src-tauri
@@ -160,12 +163,13 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cd ..
 scripts/check-colors.sh
+scripts/check-platform.sh
 ```
 
 ### Player tests
 
 The player tests need a real libmpv and are skipped by default. Run them when you change
-anything in `src-tauri/src/player/`:
+anything in `src-tauri/src/player/` or `src-tauri/src/platform/`:
 
 ```sh
 cd src-tauri

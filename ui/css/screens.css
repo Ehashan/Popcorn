@@ -117,6 +117,15 @@
 .set-preview-title { font: 800 28px/.95 var(--display); font-stretch: condensed; letter-spacing: -.015em; }
 .set-preview-title span { display: block; margin-top: 5px; font: 600 15px/1.2 var(--text); letter-spacing: 0; color: var(--smoke); }
 
+/* Subtitle style: a stand-in for the video, then the controls. */
+.set-preview.sub-preview { position: relative; height: 220px; margin-top: 22px; margin-bottom: 0; overflow: hidden; color: var(--kernel); background: radial-gradient(70% 90% at 75% 15%, rgb(var(--c-kernel) / .16), transparent 70%), linear-gradient(165deg, var(--seat), var(--black)); }
+.sub-sample { position: absolute; left: 12px; right: 12px; bottom: calc(10px + var(--sub-raise, 0%)); width: fit-content; max-width: calc(100% - 24px); margin-inline: auto; padding: 0 .35em; text-align: center; font: 600 calc(17px * var(--sub-scale, 1))/1.35 var(--text); color: var(--sub-color); text-shadow: 1px 1px 1px var(--black), -1px 1px 1px var(--black), 1px -1px 1px var(--black), -1px -1px 1px var(--black); }
+.sub-bg-shadow { text-shadow: 1px 1px 1px var(--black), -1px -1px 1px var(--black), .14em .14em .06em rgb(var(--c-black) / .75); }
+.sub-bg-box { background: rgb(var(--c-black) / .7); border-radius: 3px; }
+.set-substyle { padding: 14px 22px 18px; }
+/* Without this the preview's top margin would move the whole card down. */
+.set-card:has(> .sub-preview) { display: flow-root; }
+
 /* The TMDB key editor, open when replacing or adding a key. */
 .set-key-edit { display: none; padding: 0 22px 20px; }
 .set-key-edit.open { display: block; }

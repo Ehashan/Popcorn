@@ -148,6 +148,11 @@ pub struct NextEpisode {
     pub season: u32,
     pub episode: u32,
     pub episode_name: Option<String>,
+    /// For the next-episode card.
+    pub still_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    /// Known once the file has been played.
+    pub duration: Option<f64>,
 }
 
 const SUMMARY_COLUMNS: &str = "t.id, t.kind, t.guessed_title, t.guessed_year, t.metadata_json,
@@ -410,6 +415,7 @@ pub fn playback_item(conn: &Connection, file_id: i64) -> AppResult<PlaybackItem>
         .optional()?
         .ok_or(AppError::NotFound)?;
     let details = title_details(conn, title_id)?;
+    let backdrop = details.summary.backdrop_path;
     let mut item = PlaybackItem {
         file_id,
         title_id,
@@ -449,6 +455,9 @@ pub fn playback_item(conn: &Connection, file_id: i64) -> AppResult<PlaybackItem>
                 season: e.season,
                 episode: e.episode,
                 episode_name: e.name,
+                still_path: e.still_path,
+                backdrop_path: backdrop,
+                duration: e.file.duration,
             });
     }
     Ok(item)

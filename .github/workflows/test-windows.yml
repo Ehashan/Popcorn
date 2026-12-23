@@ -1,0 +1,115 @@
+name: Test Windows
+
+# Runs after build-windows.yml, on the installers it just made. Installs them
+# on a clean Windows and uses the app: real key presses, real videos. The
+# pictures it takes are kept as an artifact.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  clips:
+    name: Test videos
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: clips
+          key: test-clips-${{ hashFiles('packaging/windows/make-test-clips.sh') }}
+      - name: Make the videos
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          packaging/windows/make-test-clips.sh clips
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-clips
+          path: clips
+          retention-days: 1
+          if-no-files-found: error
+
+  playback:
+    name: Playback and keys
+    needs: clips
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: Popcorn-windows
+          path: installers
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-clips
+          path: clips
+      - name: Install
+        run: |
+          $setup = Get-ChildItem installers -Recurse -Filter *.exe | Select-Object -First 1
+          packaging\windows\test-install.ps1 -Installer $setup.FullName
+      # The machine has no graphics card, and mpv needs OpenGL. Mesa draws with
+      # the processor instead; only this copy of the app sees it.
+      - id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-mesa
+      - name: Software OpenGL
+        run: |
+          $bin = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin"
+          Copy-Item "$bin\opengl32.dll", "$bin\libgallium*.dll" "$env:LOCALAPPDATA\Popcorn"
+          $env:Path = "$bin;$env:Path"
+          Add-Type -Namespace T -Name L -MemberDefinition '[DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] public static extern System.IntPtr LoadLibraryW(string p);'
+          foreach ($name in "libgallium_wgl.dll", "opengl32.dll", "libmpv-2.dll") {
+            $file = "$env:LOCALAPPDATA\Popcorn\$name"
+            $loaded = [T.L]::LoadLibraryW($file)
+            $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            Write-Host "$name exists: $(Test-Path $file), loads: $($loaded -ne 0), error: $code"
+            if ($loaded -eq 0) { throw "$name does not load" }
+          }
+          "MESA_BIN=$bin" >> $env:GITHUB_ENV
+          "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
+          # mpv refuses drivers that say they are software.
+          "force_gl_renderer=Test" >> $env:GITHUB_ENV
+      - name: Full HD screen
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Use the app
+        run: node packaging/windows/test-playback.mjs clips results
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-test-pictures
+          path: results
+          retention-days: 14
+
+  msi:
+    name: The .msi installer
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: Popcorn-windows
+          path: installers
+      - name: Install and open it
+        run: |
+          $setup = Get-ChildItem installers -Recurse -Filter *.msi | Select-Object -First 1
+          packaging\windows\test-install.ps1 -Installer $setup.FullName

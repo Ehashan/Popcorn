@@ -1,0 +1,53 @@
+name: Prepare release
+
+# A button: writes the new version number and changelog on a new branch. You
+# then open the pull request to the release branch from the link it shows.
+on:
+  workflow_dispatch:
+    inputs:
+      size:
+        description: "small: 0.3.0 to 0.3.1. big: 0.3.0 to 0.4.0. same: this number was never released."
+        type: choice
+        options: [small, big, major, same]
+        default: small
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-release
+
+jobs:
+  prepare:
+    name: New version number
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: development
+      - name: Write the version and changelog
+        env:
+          SIZE: ${{ inputs.size }}
+        run: |
+          version="$(scripts/prepare-release.sh "$SIZE")"
+          scripts/check-release.sh
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+      - name: Push the branch
+        run: |
+          branch="prepare/v$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Prepare version $VERSION"
+          git push origin "$branch"
+          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/release...$branch?expand=1&title=Release+$VERSION"
+          {
+            echo "## Version $VERSION is ready"
+            echo
+            echo "[Open the pull request to the release branch]($link)"
+            echo
+            echo "Merging it publishes the version."
+          } >>"$GITHUB_STEP_SUMMARY"

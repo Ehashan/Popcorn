@@ -8,6 +8,7 @@ import {
   titleActions,
 } from '../components/details-parts.js';
 import { attempt } from '../components/toast.js';
+import { FILE_MANAGER } from '../platform.js';
 
 /** "4K" or "1080p", from the video size if played, else from the file name. */
 function quality({ width, height, filename }) {
@@ -63,7 +64,7 @@ function fileInfo(file, ctx, several) {
             dataset: { focusKey: `file-play:${file.file_id}` },
             onClick: () => ctx.play(file.file_id, resumeAt(file.position, file.duration)),
           }),
-          button('Show in Finder', {
+          button(`Show in ${FILE_MANAGER}`, {
             variant: 'btn-quiet btn-sm',
             dataset: { focusKey: `file-reveal:${file.file_id}` },
             onClick: () => attempt(() => api.revealFile(file.file_id)),

@@ -2,11 +2,13 @@
 
 import { api, errorMessage } from '../api.js';
 import { button, h, icon } from '../dom.js';
+import { APP_CONTROLS_FULLSCREEN, MOD_KEY, SHIFT_KEY, THIS_COMPUTER } from '../platform.js';
 import { pref, setPref } from '../prefs.js';
 import { state } from '../state.js';
 import { currentTheme, setTheme, THEME_CHANGED } from '../theme.js';
 import { attempt, toast } from '../components/toast.js';
 import { keyField } from '../components/key-field.js';
+import { subtitleStyleControls } from '../components/subtitle-style.js';
 
 const ATTRIBUTION = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
 
@@ -27,23 +29,29 @@ function tmdbLogo() {
 
 const SECTIONS = [
   { id: 'appearance', label: 'Appearance', icon: 'sun' },
+  { id: 'playback', label: 'Playback', icon: 'play' },
   { id: 'library', label: 'Library', icon: 'folder' },
   { id: 'metadata', label: 'Metadata', icon: 'wand' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'about', label: 'About', icon: 'info' },
 ];
+const sectionOf = (id) => SECTIONS.find((section) => section.id === id);
 
-/** The keys the app really handles: main.js, views/player.js and menu.rs. */
+/** macOS has its own key for this. */
+const FULLSCREEN_KEYS = APP_CONTROLS_FULLSCREEN ? [['Full screen', ['F11']]] : [];
+
+/** The keys the app really handles: main.js, views/player.js and platform/macos/menu.rs. */
 const SHORTCUTS = [
   [
     'Library',
     [
-      ['Search', ['⌘', 'K']],
-      ['Home, Movies, TV Shows', ['⌘', '1 2 3']],
+      ['Search', [MOD_KEY, 'K']],
+      ['Home, Movies, TV Shows', [MOD_KEY, '1 2 3']],
       ['Go back', ['Esc']],
-      ['Open settings', ['⌘', ',']],
-      ['Rescan library', ['⌘', 'R']],
-      ['Switch theme', ['⇧', '⌘', 'L']],
+      ...FULLSCREEN_KEYS,
+      ['Open settings', [MOD_KEY, ',']],
+      ['Rescan library', [MOD_KEY, 'R']],
+      ['Switch theme', [SHIFT_KEY, MOD_KEY, 'L']],
       ['Next or previous featured title', ['←', '→'], 'On Home, near the top.'],
     ],
   ],
@@ -52,14 +60,23 @@ const SHORTCUTS = [
     [
       ['Play or pause', ['Space']],
       ['Back or forward 10 seconds', ['←', '→']],
-      ['Back or forward 1 minute', ['⇧', '←', '→']],
+      ['Back or forward 1 minute', [SHIFT_KEY, '←', '→']],
       ['Volume up or down', ['↑', '↓']],
       ['Mute', ['M']],
-      ['Full screen', ['F']],
+      [
+        'Full screen',
+        APP_CONTROLS_FULLSCREEN ? ['F', '↩', 'F11'] : ['F', '↩'],
+        '↩ skips instead while the Skip button is showing.',
+      ],
       ['Next subtitle track', ['S']],
       ['Next audio track', ['A']],
+      ['Subtitles earlier or later', ['Z', 'X'], 'In steps of 0.1 seconds.'],
+      ['Audio earlier or later', [SHIFT_KEY, 'Z', 'X'], 'In steps of 0.1 seconds.'],
+      ['Previous or next chapter', ['[', ']']],
+      ['Skip the intro or credits', ['↩'], 'While the Skip button is showing.'],
+      ['Episode list', ['E'], 'For TV shows.'],
       ['Next episode', ['N']],
-      ['Close the player', ['Esc']],
+      ['Leave full screen, then close the player', ['Esc']],
     ],
   ],
 ];
@@ -181,6 +198,246 @@ function splitTitles(saved) {
   );
 }
 
+/** Languages offered as a default. A saved code outside this list is added. */
+const LANGUAGE_CODES = [
+  'ar', 'bn', 'cs', 'da', 'de', 'el', 'en', 'es', 'fa', 'fi', 'fr', 'he', 'hi', 'hu', 'id',
+  'it', 'ja', 'ko', 'ml', 'ms', 'nl', 'no', 'pl', 'pt', 'ro', 'ru', 'si', 'sv', 'ta', 'te',
+  'th', 'tr', 'uk', 'ur', 'vi', 'zh',
+];
+
+function languageNames() {
+  let names = null;
+  try {
+    names = new Intl.DisplayNames(['en'], { type: 'language' });
+  } catch {
+    // The codes themselves will do.
+  }
+  return (code) => {
+    try {
+      return names?.of(code) ?? code;
+    } catch {
+      return code;
+    }
+  };
+}
+
+/**
+ * A language menu. `first` lists the `[value, label]` choices that are not
+ * languages; an empty value stands for null, the file's own default.
+ */
+function languageSelect(label, first, focusKey, onChange) {
+  const name = languageNames();
+  const option = ([value, text]) => h('option', { value, text });
+  const languages = LANGUAGE_CODES.map((code) => [code, name(code)]).sort((a, b) =>
+    a[1].localeCompare(b[1]),
+  );
+  const select = h(
+    'select',
+    {
+      class: 'select',
+      'aria-label': label,
+      dataset: { focusKey },
+      onChange: () => onChange(select.value || null),
+    },
+    [...first, ...languages].map(option),
+  );
+  return {
+    el: h('span', { class: 'select-wrap' }, select),
+    set(value) {
+      const wanted = value ?? '';
+      if (![...select.options].some((o) => o.value === wanted)) {
+        select.append(option([wanted, name(wanted)]));
+      }
+      select.value = wanted;
+    },
+  };
+}
+
+/** A row of choices of which exactly one is on. */
+function segmented(label, choices, focusPrefix, onChange) {
+  const buttons = choices.map(([value, text]) =>
+    h('button', {
+      type: 'button',
+      role: 'radio',
+      text,
+      dataset: { value, focusKey: `${focusPrefix}-${value}` },
+      onClick: () => onChange(value),
+    }),
+  );
+  return {
+    el: h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label }, buttons),
+    set(value) {
+      for (const el of buttons) {
+        el.setAttribute('aria-checked', String(el.dataset.value === value));
+      }
+    },
+  };
+}
+
+const SKIP_CHOICES = [
+  ['off', 'Off'],
+  ['button', 'Show button'],
+  ['auto', 'Automatic'],
+];
+
+/** A sample line drawn roughly as the chosen style will look over a video. */
+function subtitlePreview() {
+  const line = h('span', { text: 'This is how your subtitles will look.' });
+  return {
+    el: h(
+      'div',
+      { class: 'set-preview sub-preview theme-dark', 'aria-hidden': 'true' },
+      h('small', { text: 'Preview' }),
+      line,
+    ),
+    set(style) {
+      line.className = `sub-sample sub-color-${style.color} sub-bg-${style.background}`;
+      line.style.setProperty('--sub-scale', String(style.size / 100));
+      // As in mpv: 100 is the usual place, and 50 is halfway up.
+      line.style.setProperty('--sub-raise', `${100 - style.position}%`);
+    },
+  };
+}
+
+/** Player settings, which Rust keeps. Each change is saved at once. */
+function playbackPane(section, saved) {
+  let prefs = null;
+  /** Counts changes, so that an older reply never undoes a newer choice. */
+  let version = 0;
+  let queue = Promise.resolve();
+  const body = h('div', {});
+  const status = h('p', { class: 'set-note', role: 'status', text: 'Loading…' });
+  const painters = [];
+  const paint = () => {
+    for (const painter of painters) painter(prefs);
+  };
+
+  function change(patch) {
+    prefs = { ...prefs, ...patch };
+    paint();
+    const mine = ++version;
+    const sending = prefs;
+    // One save at a time, and only the latest: it carries every change.
+    queue = queue.then(async () => {
+      if (mine !== version) return;
+      try {
+        const stored = await api.playerSetPrefs(sending);
+        if (mine !== version) return;
+        prefs = stored;
+        paint();
+        saved.flash();
+      } catch (error) {
+        toast(errorMessage(error), { error: true });
+        if (mine !== version) return;
+        // Show what is really saved.
+        try {
+          prefs = await api.playerGetPrefs();
+          paint();
+        } catch {
+          // The message above already says that something is wrong.
+        }
+      }
+    });
+  }
+
+  /** Keeps `control` showing the `field` preference. */
+  const follow = (field, control) => {
+    painters.push((next) => control.set(next[field]));
+    return control.el;
+  };
+  const languagePicker = (field, label, first) =>
+    follow(
+      field,
+      languageSelect(label, first, `settings:${field}`, (value) => change({ [field]: value })),
+    );
+  const skipPicker = (field, label) =>
+    follow(
+      field,
+      segmented(label, SKIP_CHOICES, `settings:${field}`, (value) => change({ [field]: value })),
+    );
+  const onOff = (field, label) => {
+    const el = toggle(label, prefs[field], `settings:${field}`, (on) => change({ [field]: on }));
+    painters.push((next) => el.setAttribute('aria-checked', String(next[field])));
+    return el;
+  };
+
+  function build() {
+    const preview = subtitlePreview();
+    const style = subtitleStyleControls({
+      style: prefs.subtitle_style,
+      onChange: (next) => change({ subtitle_style: next }),
+    });
+    painters.push((next) => {
+      style.set(next.subtitle_style);
+      preview.set(next.subtitle_style);
+    });
+    body.replaceChildren(
+      h('div', { class: 'set-group-label', text: 'Languages' }),
+      card(
+        row(
+          'Audio language',
+          'A track you pick yourself is remembered for that movie or show, and comes first.',
+          languagePicker('audio_language', 'Audio language', [['', 'File default']]),
+        ),
+        row(
+          'Subtitle language',
+          'Used until you pick subtitles for a movie or show.',
+          languagePicker('subtitle_language', 'Subtitle language', [
+            ['', 'File default'],
+            ['off', 'Off'],
+          ]),
+        ),
+      ),
+      h('div', { class: 'set-group-label', text: 'Intros, credits and episodes' }),
+      card(
+        row(
+          'Skip intro',
+          'Found from chapter names, or from marks you add in the player.',
+          skipPicker('skip_intro', 'Skip intro'),
+        ),
+        row(
+          'Skip credits',
+          'A scene after the credits is never skipped over.',
+          skipPicker('skip_credits', 'Skip credits'),
+        ),
+        row(
+          'Autoplay next episode',
+          'When off, the next episode waits for a click.',
+          onOff('autoplay_next', 'Autoplay next episode'),
+        ),
+      ),
+      h('div', { class: 'set-group-label', text: 'Seek bar' }),
+      card(
+        row(
+          'Preview pictures',
+          'Show a small picture of the video while pointing at the seek bar.',
+          onOff('seek_previews', 'Preview pictures'),
+        ),
+      ),
+      h('div', { class: 'set-group-label', text: 'Subtitle style' }),
+      card(preview.el, h('div', { class: 'set-substyle' }, style.el)),
+    );
+    paint();
+  }
+
+  const ready = api.playerGetPrefs().then(
+    (next) => {
+      prefs = next;
+      status.remove();
+      build();
+    },
+    (error) => {
+      status.className = 'set-note warn';
+      status.textContent = `Could not load the playback settings. ${errorMessage(error)}`;
+    },
+  );
+
+  return {
+    el: pane(section, paneHead('Playback', saved.el), status, body),
+    ready,
+  };
+}
+
 function shortcutsPane(section) {
   const keys = (list) =>
     h(
@@ -206,6 +463,7 @@ export default {
     const scanNote = h('p', { class: 'set-note' });
     const keyNote = h('p', { class: 'set-note', role: 'status' });
     const theme = themePicker(saved.appearance);
+    const playback = playbackPane(sectionOf('playback'), saved.playback);
 
     // ── TMDB key ──
     const key = keyField({
@@ -367,13 +625,14 @@ export default {
     // ── Panes ──
     const panes = {
       appearance: pane(
-        SECTIONS[0],
+        sectionOf('appearance'),
         paneHead('Appearance', saved.appearance.el),
         card(row('Theme', 'The video player always stays dark.', theme.el)),
         splitTitles(saved.appearance),
       ),
+      playback: playback.el,
       library: pane(
-        SECTIONS[1],
+        sectionOf('library'),
         paneHead('Library', saved.library.el),
         card(
           row('Media folder', folder, changeFolder),
@@ -387,7 +646,7 @@ export default {
         ),
       ),
       metadata: pane(
-        SECTIONS[2],
+        sectionOf('metadata'),
         paneHead('Metadata', saved.metadata.el),
         card(row('TMDB API key', keyNote, keyToggle), keyEdit, removeRow),
         card(
@@ -404,7 +663,7 @@ export default {
           ),
           row(
             'Image cache',
-            'Posters and backdrops stored on this Mac.',
+            `Posters and backdrops stored on ${THIS_COMPUTER}.`,
             action(
               'Clear cache',
               'clear-cache',
@@ -415,9 +674,9 @@ export default {
           ),
         ),
       ),
-      shortcuts: shortcutsPane(SECTIONS[3]),
+      shortcuts: shortcutsPane(sectionOf('shortcuts')),
       about: pane(
-        SECTIONS[4],
+        sectionOf('about'),
         paneHead('About'),
         card(
           h(
@@ -535,6 +794,8 @@ export default {
     // Updated in place so that a half-typed key survives library refreshes.
     return {
       el,
+      // Lets the focus return to a playback control once it exists.
+      ready: () => playback.ready,
       update: show,
       destroy: () => {
         theme.destroy();
