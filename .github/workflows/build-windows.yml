@@ -30,9 +30,10 @@ jobs:
           rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
           rustup default stable
 
-      - name: Cache libmpv
+      # Saved right after building, so a later failure does not lose it.
+      - name: Restore libmpv
         id: libmpv
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: build/windows
           # The script pins every version, so its hash identifies the result.
@@ -62,9 +63,16 @@ jobs:
         shell: msys2 {0}
         run: bash packaging/windows/build-libmpv.sh
 
-      - name: Cache tauri-cli
+      - name: Save libmpv
+        if: steps.libmpv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/windows
+          key: libmpv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/windows/build-libmpv.sh') }}
+
+      - name: Restore tauri-cli
         id: tauri-cli
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cargo/bin/cargo-tauri.exe
           key: tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.TAURI_CLI_VERSION }}
@@ -73,13 +81,15 @@ jobs:
         if: steps.tauri-cli.outputs.cache-hit != 'true'
         run: cargo install tauri-cli --version "=$env:TAURI_CLI_VERSION" --locked
 
+      - name: Save tauri-cli
+        if: steps.tauri-cli.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cargo/bin/cargo-tauri.exe
+          key: tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.TAURI_CLI_VERSION }}
+
       - name: Package
         run: packaging\windows\package.ps1
-
-      - name: Install and open it
-        run: |
-          $setup = Get-ChildItem src-tauri\target\release\bundle\nsis\*.exe | Select-Object -First 1
-          packaging\windows\test-install.ps1 -Installer $setup.FullName
 
       - uses: actions/upload-artifact@v7
         with:
@@ -88,3 +98,10 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
+
+      # After the upload: if this fails, the installer is there to look at.
+      - name: Install and open it
+        run: |
+          $setup = Get-ChildItem src-tauri\target\release\bundle\nsis\*.exe | Select-Object -First 1
+          packaging\windows\test-install.ps1 -Installer $setup.FullName
+

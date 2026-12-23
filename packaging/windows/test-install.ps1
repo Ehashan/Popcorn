@@ -1,5 +1,5 @@
 # Installs the .exe silently, checks that libmpv loads and that the app stays
-# open, then uninstalls it. Meant for CI: it replaces an installed Popcorn.
+# open. Meant for CI: it replaces an installed Popcorn and leaves it installed.
 #
 # Usage: packaging\windows\test-install.ps1 -Installer <path to the .exe>
 param([Parameter(Mandatory = $true)][string]$Installer)

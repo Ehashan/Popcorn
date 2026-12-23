@@ -104,8 +104,14 @@ try {
 
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "src-tauri\target" }
 $version = (Get-Content (Join-Path $Root "src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json).version
-$installers = @(Get-ChildItem -Path (Join-Path $target "release\bundle\*\Popcorn_${version}_*") -Include *.exe, *.msi)
-if ($installers.Count -eq 0) { throw "No installer was produced" }
+$bundle = Join-Path $target "release\bundle"
+$files = @(Get-ChildItem -LiteralPath $bundle -Recurse -File)
+$installers = @($files | Where-Object {
+    $_.Name.StartsWith("Popcorn_${version}_") -and ($_.Extension -in ".exe", ".msi")
+  })
+if ($installers.Count -eq 0) {
+  throw "No installer for version $version in $bundle. Found: $($files.FullName -join ', ')"
+}
 Step "Done"
 foreach ($file in $installers) {
   Write-Host ("  {0}  ({1:N1} MB)" -f $file.FullName, ($file.Length / 1e6))
