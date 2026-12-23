@@ -48,6 +48,25 @@ function Picture([string]$file) {
   $canvas.Dispose(); $image.Dispose()
   "$([int]($lit / 9)) $sum"
 }
+# Whether the test pattern reaches both sides of the screen: it is red at the
+# left edge and cyan at the right one.
+function VideoFillsScreen {
+  $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $image = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+  $canvas = [System.Drawing.Graphics]::FromImage($image)
+  $canvas.CopyFromScreen(0, 0, 0, 0, $image.Size)
+  $good = 0
+  for ($i = 0; $i -lt 20; $i++) {
+    $y = [int]($screen.Height * (0.25 + $i / 40))
+    $left = $image.GetPixel(8, $y)
+    $right = $image.GetPixel($screen.Width - 9, $y)
+    if ($left.R -gt 180 -and $left.G -lt 110 -and $left.B -lt 110) { $good++ }
+    if ($right.R -lt 110 -and $right.G -gt 180 -and $right.B -gt 180) { $good++ }
+  }
+  $canvas.Dispose(); $image.Dispose()
+  $good -ge 30
+}
+
 # The file that an open Explorer window points at.
 function MarkedFile {
   foreach ($window in @((New-Object -ComObject Shell.Application).Windows())) {

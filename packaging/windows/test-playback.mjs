@@ -139,6 +139,18 @@ async function expectFull(wanted, when) {
   } while (Date.now() < end);
   throw new Error(`${when}: wanted fullscreen ${wanted}, got ${JSON.stringify(now)}`);
 }
+/** The video is a window of its own, so it has to follow the app's window. */
+async function expectVideoFills(when) {
+  const began = Date.now();
+  while (Date.now() - began < 4000) {
+    if ((await windows('VideoFillsScreen')) === 'True') {
+      console.log(`      ${when}: the video fills the screen after ${Date.now() - began} ms`);
+      return;
+    }
+    await sleep(50);
+  }
+  throw new Error(`${when}: the video does not fill the screen`);
+}
 const click = async (selector) => {
   await until(selector, `document.querySelector(${JSON.stringify(selector)})`);
   await inPage(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -230,8 +242,8 @@ await check('Enter goes in and out of fullscreen', async () => {
   await expectFull(false, 'before');
   await press('{ENTER}');
   await expectFull(true, 'after Enter');
-  const { lit } = await picture('fullscreen');
-  assert(lit > 50, `only ${lit}% of the screen is lit in fullscreen`);
+  await expectVideoFills('Enter');
+  await picture('fullscreen');
   await press('{ENTER}');
   await expectFull(false, 'after Enter again');
 });
@@ -245,6 +257,7 @@ await check('F, F11 and Esc control fullscreen', async () => {
   assert(await inPage(`Boolean(${PLAYER})`), 'Esc closed the player instead');
   await press('{F11}');
   await expectFull(true, 'after F11');
+  await expectVideoFills('F11');
   await press('f');
   await expectFull(false, 'after F again');
 });
@@ -295,7 +308,7 @@ await check('A switches the audio', async () => {
     await sleep(300);
     if (saved()) seen.add(saved());
   }
-  assert(seen.has('jpn'), `saved: ${[...seen].join(', ') || 'nothing'}`);
+  assert(seen.has('en') && seen.has('ja'), `saved: ${[...seen].join(', ') || 'nothing'}`);
 });
 
 await check('closing in fullscreen brings the window back', async () => {
@@ -402,6 +415,8 @@ await check('a maximized window fills the screen and comes back', async () => {
   await until('the maximized window', `await __TAURI__.window.getCurrentWindow().isMaximized()`);
   await play('[data-focus-key="details:play"]', 1);
   await expectFull(true, 'after opening');
+  await expectVideoFills('a maximized window');
+  await picture('filled-from-maximized');
   await click('.player [aria-label="Back (Esc)"]');
   await closed();
   await expectFull(false, 'after closing');
