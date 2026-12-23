@@ -273,7 +273,9 @@ cargo test
 
 `scripts/check-colors.sh` fails if a color is written anywhere outside `ui/css/tokens.css`, and
 `scripts/check-platform.sh` if code for one system is outside the platform layer. All of this runs
-on macOS and Windows for every pull request.
+on macOS and Windows for every pull request, which also builds, installs and opens the app on both.
+On Windows it then plays videos with real key presses. A pull request can only be merged when
+everything passes.
 
 ### Packaging a release
 
@@ -299,10 +301,12 @@ unknown publisher, because they are not signed.
 
 #### Publishing
 
-1. Create `release/X.Y` from `development`. Every push to it builds and tries out all installers.
-2. Only fix problems there, and bring each fix back to `development`.
-3. Tag the release branch `vX.Y.Z`. [`release.yml`](.github/workflows/release.yml) runs the
-   checks, builds the DMG, `.exe` and `.msi`, and publishes them together.
+1. Run **Prepare release** in the Actions tab and choose the size of the update. It writes the
+   version number and the changelog on a new branch.
+2. Open the pull request to `release` from the link it shows.
+3. Merge it. [`release.yml`](.github/workflows/release.yml) runs the checks, builds the DMG, `.exe`
+   and `.msi`, and publishes them together with the tag. If one fails, nothing is published.
+4. Merge `release` back into `development`, from the link that run shows.
 
 Signing and notarization on macOS run only when the `APPLE_*` repository secrets are set.
 

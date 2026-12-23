@@ -1,4 +1,4 @@
-name: Dependency audit
+name: Security check
 
 # Known security problems in the Rust crates, weekly and when they change.
 on:

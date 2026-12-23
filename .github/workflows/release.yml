@@ -1,47 +1,66 @@
 name: Release
 
-# A tag builds every installer and publishes them together: if one system
-# fails, nothing is released.
+# Merging a pull request into the release branch builds every installer and
+# publishes them together: if one system fails, nothing is released.
 on:
   push:
-    tags: ["v*"]
+    branches: [release]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
   version:
-    name: The tag matches the app
+    name: The version is new
+    # Making the branch is not a release.
+    if: ${{ !github.event.created }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: scripts/check-version.sh "$GITHUB_REF_NAME"
+      - id: check
+        run: |
+          scripts/check-release.sh notes.md
+          echo "tag=v$(jq -r .version src-tauri/tauri.conf.json)" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: notes.md
+          retention-days: 7
 
   checks:
+    name: Checks
     needs: version
     uses: ./.github/workflows/checks.yml
+    with:
+      # The installers are built below instead, with the signing certificate.
+      quick: true
 
   macos:
+    name: macOS
     needs: version
     uses: ./.github/workflows/build-macos.yml
     secrets: inherit
 
   windows:
+    name: Windows
     needs: version
     uses: ./.github/workflows/build-windows.yml
 
-  release:
-    name: Publish the installers
-    needs: [checks, macos, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+  publish:
+    name: Publish
+    needs: [version, checks, macos, windows]
     # Only this job can write, and it runs no code from the repository or its dependencies.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -50,6 +69,9 @@ jobs:
           pattern: Popcorn-*
           merge-multiple: true
           path: downloads
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
 
       # The artifacts keep their folders, so the installers are gathered here.
       - name: Collect the installers
@@ -59,16 +81,18 @@ jobs:
           ls -l dist
           for kind in dmg exe msi; do ls dist/*."$kind" >/dev/null; done
 
-      - name: Create or update the release
+      - name: Create the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            source_note="Source and licenses of bundled components: https://github.com/$GH_REPO/blob/$TAG/docs/THIRD_PARTY.md"
-            gh release create "$TAG" dist/* --verify-tag --title "Popcorn $TAG" \
-              --notes "$source_note" --generate-notes
-          fi
+          printf '\nSource and licenses of bundled components: %s\n' \
+            "https://github.com/$GH_REPO/blob/$TAG/docs/THIRD_PARTY.md" >>notes.md
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Popcorn $TAG" \
+            --notes-file notes.md --generate-notes
+          {
+            echo "## [Popcorn $TAG is published](https://github.com/$GH_REPO/releases/tag/$TAG)"
+            echo
+            echo "[Bring the new version number back to development](https://github.com/$GH_REPO/compare/development...release?expand=1&title=Bring+$TAG+back+to+development)"
+          } >>"$GITHUB_STEP_SUMMARY"

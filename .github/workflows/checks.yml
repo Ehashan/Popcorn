@@ -1,19 +1,25 @@
 name: Checks
 
-# The quick checks, on every pull request and every push to a long-lived
-# branch. Nothing here builds an installer.
+# Every pull request has to pass this: the code checks, then the real app,
+# built, installed and used on macOS and Windows. It runs on development too,
+# which also keeps the caches that pull requests start from.
 on:
   pull_request:
   push:
-    branches: [development, "release/**"]
+    branches: [development]
   workflow_call:
+    inputs:
+      quick:
+        description: Leave out the installers
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   rules:
@@ -38,6 +44,9 @@ jobs:
       - name: One version everywhere
         if: ${{ !cancelled() }}
         run: scripts/check-version.sh
+      - name: The version can be released
+        if: ${{ !cancelled() && github.base_ref == 'release' }}
+        run: scripts/check-release.sh
       - name: Shell scripts
         if: ${{ !cancelled() }}
         run: shellcheck --severity=error scripts/*.sh packaging/*/*.sh
@@ -88,11 +97,57 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+  # A pull request that only changes text does not need new installers.
+  changes:
+    name: Does the app change
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.look.outputs.app }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # A pull request is checked out merged; its first parent is the target.
+          fetch-depth: 2
+      - id: look
+        env:
+          TEXT_MAY_SKIP: ${{ github.event_name == 'pull_request' && github.base_ref != 'release' }}
+        run: |
+          app=true
+          if [ "$TEXT_MAY_SKIP" = true ]; then
+            files="$(git diff --name-only HEAD^1 HEAD)"
+            echo "$files"
+            grep -qvE '^(docs/|\.github/ISSUE_TEMPLATE/|LICENSE$|[^/]+\.md$|\.github/[^/]+\.md$)' <<<"$files" || app=false
+          fi
+          echo "app=$app" >>"$GITHUB_OUTPUT"
+
+  # No secrets here: pull requests get an unsigned app.
+  macos:
+    name: macOS app
+    needs: [changes, rules]
+    if: ${{ !inputs.quick && needs.changes.outputs.app == 'true' }}
+    uses: ./.github/workflows/build-macos.yml
+
+  windows:
+    name: Windows app
+    needs: [changes, rules]
+    if: ${{ !inputs.quick && needs.changes.outputs.app == 'true' }}
+    uses: ./.github/workflows/build-windows.yml
+
   # One result to require before merging, whatever the jobs above are called.
   passed:
     name: All checks passed
     if: always()
-    needs: [rules, rust]
+    needs: [rules, rust, changes, macos, windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - run: test "${{ needs.rules.result }} ${{ needs.rust.result }}" = "success success"
+      - name: Look at every result
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+          # Only the app builds may be left out.
+          jq -e 'all(to_entries[]; .value.result == "success"
+            or (.value.result == "skipped" and (.key == "macos" or .key == "windows")))' <<<"$RESULTS"
