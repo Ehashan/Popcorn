@@ -86,6 +86,15 @@ jobs:
         run: |
           $bin = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin"
           Copy-Item "$bin\opengl32.dll", "$bin\libgallium*.dll" "$env:LOCALAPPDATA\Popcorn"
+          $env:Path = "$bin;$env:Path"
+          Add-Type -Namespace T -Name L -MemberDefinition '[DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] public static extern System.IntPtr LoadLibraryW(string p);'
+          foreach ($name in "libgallium_wgl.dll", "opengl32.dll", "libmpv-2.dll") {
+            $file = "$env:LOCALAPPDATA\Popcorn\$name"
+            $loaded = [T.L]::LoadLibraryW($file)
+            $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            Write-Host "$name exists: $(Test-Path $file), loads: $($loaded -ne 0), error: $code"
+            if ($loaded -eq 0) { throw "$name does not load" }
+          }
           "MESA_BIN=$bin" >> $env:GITHUB_ENV
           "GALLIUM_DRIVER=${{ matrix.driver }}" >> $env:GITHUB_ENV
           # mpv refuses drivers that say they are software.

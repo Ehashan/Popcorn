@@ -50,8 +50,9 @@ async function start() {
   app = spawn(APP, [], {
     env: {
       ...process.env,
-      // Where the software graphics driver finds its own libraries.
-      Path: [process.env.Path, process.env.MESA_BIN].filter(Boolean).join(';'),
+      // The software graphics driver needs its own libraries, not older ones
+      // that other tools have on the path.
+      Path: [process.env.MESA_BIN, process.env.Path].filter(Boolean).join(';'),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
     },
     stdio: ['ignore', 'ignore', 'inherit'],
@@ -216,6 +217,11 @@ await check('plays a video that can be seen', async () => {
   assert(first.lit > 50, `only ${first.lit}% of the screen is lit`);
   assert(first.sum !== second.sum, 'the picture does not move');
 });
+
+if (failures.length) {
+  console.log('No video plays here, so the other tests would say nothing.');
+  process.exit(1);
+}
 
 await check('Enter goes in and out of fullscreen', async () => {
   await movie();
