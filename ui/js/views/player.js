@@ -583,10 +583,11 @@ export function playerKey(event) {
   if (key === 'Enter') {
     // A focused button handles Enter itself.
     const onButton = [event.target, document.activeElement].some((el) => el?.closest?.('button'));
-    if (!onButton && !s.ui.panel.isOpen() && s.ui.skip.visible()) {
-      event.preventDefault();
-      if (!event.repeat) s.ui.skip.take();
-    }
+    if (onButton || s.ui.panel.isOpen()) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (s.ui.skip.visible()) s.ui.skip.take();
+    else if (!s.loading) toggleFullscreen();
     return;
   }
   if (s.ui.menuKey(event) || s.ui.panel.handleKey(event)) return;

@@ -63,7 +63,11 @@ const SHORTCUTS = [
       ['Back or forward 1 minute', [SHIFT_KEY, '←', '→']],
       ['Volume up or down', ['↑', '↓']],
       ['Mute', ['M']],
-      ['Full screen', APP_CONTROLS_FULLSCREEN ? ['F', 'F11'] : ['F']],
+      [
+        'Full screen',
+        APP_CONTROLS_FULLSCREEN ? ['F', '↩', 'F11'] : ['F', '↩'],
+        '↩ skips instead while the Skip button is showing.',
+      ],
       ['Next subtitle track', ['S']],
       ['Next audio track', ['A']],
       ['Subtitles earlier or later', ['Z', 'X'], 'In steps of 0.1 seconds.'],

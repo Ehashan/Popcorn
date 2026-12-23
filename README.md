@@ -149,14 +149,15 @@ between no button, a button, or skipping automatically.
 | <kbd>E</kbd> | Episode list |
 | <kbd>[</kbd> <kbd>]</kbd> | Previous / next chapter |
 | <kbd>Z</kbd> <kbd>X</kbd> | Subtitles earlier / later (hold <kbd>Shift</kbd> for audio) |
-| <kbd>Enter</kbd> | Skip intro or credits, when the button is shown |
+| <kbd>Enter</kbd> | Skip intro or credits when the button is shown, otherwise fullscreen |
 | <kbd>Esc</kbd> | Exit fullscreen / close the player |
 
 ## Privacy
 
 Popcorn has no accounts, analytics or tracking. The only network requests go to TMDB to look up
 titles and download artwork. Your library, watch progress and TMDB key are stored only on your
-Mac, in `~/Library/Application Support/Popcorn/`.
+computer, in `~/Library/Application Support/Popcorn/` on a Mac and `%APPDATA%\Popcorn\` on
+Windows.
 
 ## Contributing and feedback
 
