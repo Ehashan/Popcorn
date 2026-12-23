@@ -30,7 +30,19 @@ if ([Popcorn.Loader]::LoadLibraryW($dll) -eq [IntPtr]::Zero) {
 }
 Write-Host "libmpv loads"
 
+# The first start prepares WebView2, which can take long on a busy machine. The
+# app has really started once its library exists.
+$library = Join-Path $env:APPDATA "Popcorn\popcorn.db"
+$clock = [Diagnostics.Stopwatch]::StartNew()
 $process = Start-Process -FilePath $app -PassThru
+while (-not (Test-Path $library) -and -not $process.HasExited -and $clock.Elapsed.TotalSeconds -lt 90) {
+  Start-Sleep -Milliseconds 200
+}
+if (-not $process.HasExited -and -not (Test-Path $library)) {
+  Stop-Process -Id $process.Id
+  throw "Popcorn made no library in 90 seconds"
+}
+Write-Host ("The library is there after {0:n1} s" -f $clock.Elapsed.TotalSeconds)
 Start-Sleep -Seconds 10
 if ($process.HasExited) { throw "Popcorn closed by itself (exit code $($process.ExitCode))" }
 Stop-Process -Id $process.Id
