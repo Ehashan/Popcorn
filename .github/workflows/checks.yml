@@ -5,8 +5,7 @@ name: Checks
 on:
   pull_request:
   push:
-    # The feature branch is temporary, see build-windows.yml.
-    branches: [development, "release/**", feature/windows-support]
+    branches: [development, "release/**"]
   workflow_call:
 
 permissions:
