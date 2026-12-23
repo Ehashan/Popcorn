@@ -18,6 +18,7 @@ import {
 } from '../components/details-parts.js';
 import { episodeStill, episodeTitle, seasonName } from '../components/episode-item.js';
 import { attempt } from '../components/toast.js';
+import { FILE_MANAGER } from '../platform.js';
 
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
@@ -112,7 +113,7 @@ function episodeRow(show, episode, ctx) {
         tool('restart', `Start ${name} over`, 'episode-restart', () =>
           ctx.play(episode.file_id, null),
         ),
-      tool('folder', `Show ${name} in Finder`, 'episode-reveal', () =>
+      tool('folder', `Show ${name} in ${FILE_MANAGER}`, 'episode-reveal', () =>
         attempt(() => api.revealFile(episode.file_id)),
       ),
       watched,

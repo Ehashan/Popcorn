@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use super::ffi;
-use super::mpv::Mpv;
+use super::engine::dlsym;
 use crate::error::{AppError, AppResult};
+use crate::player::ffi;
+use crate::player::mpv::Mpv;
 use crate::state::lock;
 
 pub type CglContext = *mut c_void;
@@ -140,7 +141,7 @@ unsafe extern "C" fn on_update(context: *mut c_void) {
 unsafe extern "C" fn proc_address(_: *mut c_void, name: *const c_char) -> *mut c_void {
     // SAFETY: mpv passes a NUL-terminated symbol name. OpenGL.framework is
     // linked, so its functions are found in the default search order.
-    ffi::dlsym(RTLD_DEFAULT, name)
+    dlsym(RTLD_DEFAULT, name)
 }
 
 pub struct Renderer {

@@ -39,13 +39,13 @@ extern "C" {
 macro_rules! msg {
     ($receiver:expr, $selector:expr, $ret:ty $(; $($arg:expr => $ty:ty),+)?) => {{
         let function: unsafe extern "C" fn(
-            $crate::player::objc::Id,
-            $crate::player::objc::Sel
+            $crate::platform::macos::objc::Id,
+            $crate::platform::macos::objc::Sel
             $($(, $ty)+)?
         ) -> $ret = std::mem::transmute(
-            $crate::player::objc::objc_msgSend as unsafe extern "C" fn(),
+            $crate::platform::macos::objc::objc_msgSend as unsafe extern "C" fn(),
         );
-        function($receiver, $crate::player::objc::sel($selector) $($(, $arg)+)?)
+        function($receiver, $crate::platform::macos::objc::sel($selector) $($(, $arg)+)?)
     }};
 }
 pub(crate) use msg;

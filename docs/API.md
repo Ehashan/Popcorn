@@ -381,7 +381,7 @@ Defined in [`player/model.rs`](../src-tauri/src/player/model.rs).
 | `player://closed` | `{ file_id: number }` | Playback was closed from the native side (the fallback window). |
 | `player://remote` | `{ action: "next" }` | A media key or Control Center asked for the next episode. Play, pause and seeking are handled in Rust. |
 | `onboarding://drop` | `{ over: boolean, path: string \| null, error: string \| null }` | Only before onboarding is finished: something is dragged over the window (`over`), or a dropped folder became the media folder (`path`) and is being scanned. |
-| `menu://command` | `string` | A menu bar item was chosen; the payload is its id (see `src-tauri/src/menu.rs`). |
+| `menu://command` | `string` | A menu bar item was chosen; the payload is its id (see `src-tauri/src/platform/macos/menu.rs`). |
 
 `player://chapters` and `player://segments` may arrive before `player_open` resolves. Match them
 by `file_id`.

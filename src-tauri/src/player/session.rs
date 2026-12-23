@@ -19,17 +19,17 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::embed::{VideoSurface, WakeLock};
 use super::file_state::{FileState, Setup};
 use super::model::{self, Chapter, PlaybackState, Throttle, Tracks};
 use super::mpv::{Event, EventReader, Mpv};
-use super::now_playing;
-use super::previews::Previews;
 use super::segments::{self, Segments};
 use super::store;
 use super::tracker::{Save, Tracker};
 use super::PlayerHost;
 use crate::jobs;
+use crate::platform::now_playing;
+use crate::platform::previews::Previews;
+use crate::platform::surface::{VideoSurface, WakeLock};
 use crate::state::{lock, unix_now, AppState};
 
 const TIME_EVERY: Duration = Duration::from_millis(250);

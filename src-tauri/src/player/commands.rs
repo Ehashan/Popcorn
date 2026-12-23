@@ -11,11 +11,12 @@ use tauri_plugin_dialog::DialogExt;
 
 use super::file_state::SyncKind;
 use super::prefs::{self, PlayerPrefs};
-use super::previews::{is_busy, Frame};
 use super::segments::Mark;
 use super::session::Session;
 use super::{Opened, Player, PlayerHost};
 use crate::error::{AppError, AppResult};
+use crate::platform::previews::is_busy;
+use crate::platform::Frame;
 use crate::state::AppState;
 
 const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt"];

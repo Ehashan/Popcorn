@@ -3,7 +3,7 @@
 //! `async` keeps them off the main thread. The contract with the UI is
 //! described in `docs/API.md`.
 
-use std::process::Command;
+use std::path::Path;
 
 use serde::Serialize;
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, Window, WindowEvent};
@@ -13,6 +13,7 @@ use crate::db::metadata;
 use crate::db::queries::{self, ContinueItem, TitleDetails, TitleSummary};
 use crate::error::{AppError, AppResult};
 use crate::library::group::TitleKind;
+use crate::platform::shell;
 use crate::state::{unix_now, write, AppState};
 use crate::tmdb::cache::ImageCache;
 use crate::tmdb::client::{self, Client};
@@ -337,16 +338,7 @@ pub fn set_title_watched(
 #[tauri::command(async)]
 pub fn reveal_file(state: State<'_, AppState>, file_id: i64) -> AppResult<()> {
     let path = queries::file_path(&state.db(), file_id)?;
-    #[cfg(target_os = "macos")]
-    Command::new("/usr/bin/open")
-        .arg("-R")
-        .arg(&path)
-        .status()?;
-    #[cfg(target_os = "windows")]
-    Command::new("explorer")
-        .arg(format!("/select,{}", path))
-        .status()?;
-    Ok(())
+    shell::reveal(Path::new(&path))
 }
 
 /// Only these fixed pages can be opened from the UI.
@@ -358,16 +350,5 @@ pub fn open_external(target: String) -> AppResult<()> {
         "github" => "https://github.com/dizzpy/popcorn",
         _ => return Err(AppError::NotFound),
     };
-    #[cfg(target_os = "macos")]
-    Command::new("/usr/bin/open").arg(url).status()?;
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()?;
-    }
-    Ok(())
+    shell::open_url(url)
 }

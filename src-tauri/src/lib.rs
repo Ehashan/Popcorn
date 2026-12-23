@@ -4,7 +4,7 @@ mod error;
 mod jobs;
 mod library;
 mod logger;
-mod menu;
+mod platform;
 mod player;
 mod progress;
 mod settings;
@@ -38,7 +38,7 @@ pub fn run() {
             // Now, as well as after the scan, which fails if the folder is away.
             jobs::queue_metadata(app.handle());
             jobs::start_scan(app.handle());
-            if let Err(error) = menu::install(app.handle()) {
+            if let Err(error) = platform::menu::install(app.handle()) {
                 log::warn!("could not build the menu bar: {error}");
             }
             player::install(app.handle());

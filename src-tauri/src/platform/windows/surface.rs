@@ -12,11 +12,10 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
-use super::keys;
-use super::mpv::Mpv;
 use crate::error::{AppError, AppResult};
-
-pub type KeyHandler = Arc<dyn Fn(u16, &str, usize) + Send + Sync>;
+use crate::platform::KeyHandler;
+use crate::player::keys;
+use crate::player::mpv::Mpv;
 
 type Hwnd = isize;
 type Hinstance = isize;
@@ -209,7 +208,8 @@ extern "system" {
 
 struct WindowData {
     keys: KeyHandler,
-    fullscreen: AtomicBool,
+    /// Shared with the `VideoSurface`, so a double click is known there too.
+    fullscreen: Arc<AtomicBool>,
     saved_rect: Mutex<Rect>,
 }
 
@@ -581,6 +581,7 @@ impl VideoSurface {
     pub fn open_window(_app: &AppHandle, mpv: &Arc<Mpv>, keys: KeyHandler) -> AppResult<Self> {
         let (tx, rx) = mpsc::channel::<AppResult<Hwnd>>();
         let fullscreen = Arc::new(AtomicBool::new(false));
+        let window_fullscreen = Arc::clone(&fullscreen);
 
         let handle = thread::Builder::new()
             .name("popcorn-win-player".into())
@@ -635,7 +636,7 @@ impl VideoSurface {
                     }
                     let data = Box::new(WindowData {
                         keys,
-                        fullscreen: AtomicBool::new(false),
+                        fullscreen: window_fullscreen,
                         saved_rect: Mutex::new(Rect {
                             left: x,
                             top: y,
@@ -706,18 +707,9 @@ impl VideoSurface {
     }
 
     pub fn set_window_fullscreen(&self, _: &AppHandle, fullscreen: bool) -> AppResult<()> {
-        let SurfaceKind::Window {
-            hwnd,
-            fullscreen: flag,
-            ..
-        } = &self.kind
-        else {
+        let SurfaceKind::Window { hwnd, .. } = &self.kind else {
             return Ok(());
         };
-        let was = flag.swap(fullscreen, Ordering::AcqRel);
-        if was == fullscreen {
-            return Ok(());
-        }
         // SAFETY: `hwnd` is valid while `VideoSurface` is alive.
         let ptr = unsafe { GetWindowLongPtrW(*hwnd, GWLP_USERDATA) } as *const WindowData;
         if !ptr.is_null() {

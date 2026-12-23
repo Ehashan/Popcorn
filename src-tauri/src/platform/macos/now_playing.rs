@@ -16,7 +16,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::objc::{self, msg, Id, Method, Sel, NIL};
-use super::PlayerHost;
+use crate::platform::MediaInfo;
+use crate::player::session::Session;
+use crate::player::PlayerHost;
 use crate::state::lock;
 
 #[link(name = "MediaPlayer", kind = "framework")]
@@ -46,15 +48,6 @@ const STATE_STOPPED: usize = 3;
 const MEDIA_TYPE_VIDEO: usize = 2;
 const SKIP_SECONDS: f64 = 10.0;
 
-/// What the widget shows for one file.
-pub struct Info {
-    pub file_id: i64,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub poster: Option<String>,
-    pub has_next: bool,
-}
-
 #[derive(Clone, Copy)]
 struct Progress {
     position: f64,
@@ -63,7 +56,7 @@ struct Progress {
 }
 
 struct Current {
-    info: Info,
+    info: MediaInfo,
     progress: Option<Progress>,
 }
 
@@ -79,7 +72,7 @@ struct RemotePayload {
 
 // ---- Remote commands ------------------------------------------------------
 
-fn with_session(run: impl FnOnce(&super::session::Session)) -> isize {
+fn with_session(run: impl FnOnce(&Session)) -> isize {
     let Some(app) = APP.get() else {
         return NOTHING_PLAYING;
     };
@@ -93,7 +86,7 @@ fn with_session(run: impl FnOnce(&super::session::Session)) -> isize {
 }
 
 /// Asynchronous, so the main thread never waits for the video engine.
-fn send(session: &super::session::Session, args: &[&str]) {
+fn send(session: &Session, args: &[&str]) {
     if let Err(error) = session.mpv.command_async(args) {
         log::debug!("remote command not delivered: {error}");
     }
@@ -226,7 +219,7 @@ fn on_main(run: impl FnOnce() + Send + 'static) {
 }
 
 /// A new file is open.
-pub fn begin(info: Info) {
+pub fn begin(info: MediaInfo) {
     let has_next = info.has_next;
     let poster = info.poster.clone();
     *lock(&CURRENT) = Some(Current {

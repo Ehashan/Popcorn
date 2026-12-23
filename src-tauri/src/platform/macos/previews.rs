@@ -21,8 +21,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::gl::{Offscreen, Renderer};
-use super::mpv::{Event, EventReader, Mpv};
 use crate::error::{AppError, AppResult};
+use crate::platform::Frame;
+use crate::player::mpv::{Event, EventReader, Mpv};
 use crate::state::lock;
 
 /// The largest preview. The video is fitted inside it.
@@ -38,14 +39,6 @@ const SLOW: Duration = Duration::from_secs(1);
 const STRIKES: u32 = 3;
 /// How long the worker waits for a frame before it looks at mpv's events.
 const POLL: Duration = Duration::from_millis(2);
-
-/// One picture: opaque RGBA, `width * height * 4` bytes, top row first.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Frame {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
 
 fn failed(why: &str) -> AppError {
     AppError::Player(why.to_owned())

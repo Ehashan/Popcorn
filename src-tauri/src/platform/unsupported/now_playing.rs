@@ -2,17 +2,10 @@
 
 use tauri::AppHandle;
 
-#[allow(dead_code)]
-pub struct Info {
-    pub file_id: i64,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub poster: Option<String>,
-    pub has_next: bool,
-}
+use crate::platform::MediaInfo;
 
 pub fn install(_: &AppHandle) {}
-pub fn begin(_: Info) {}
+pub fn begin(_: MediaInfo) {}
 pub fn update(_: i64, _: f64, _: Option<f64>, _: bool) {}
 pub fn end(_: i64) {}
 

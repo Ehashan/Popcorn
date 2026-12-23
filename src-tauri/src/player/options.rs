@@ -4,6 +4,8 @@
 //! makes seek bar previews. Both start from `SHARED`, so what keeps the app
 //! safe cannot be set for one and forgotten for the other.
 
+use crate::platform::engine;
+
 pub struct MpvOption {
     pub name: &'static str,
     pub value: &'static str,
@@ -28,7 +30,7 @@ const fn optional(name: &'static str, value: &'static str) -> MpvOption {
 }
 
 /// What every core gets: nothing from the user's machine, nothing but local
-/// files, and video only through the render API.
+/// files, and video only where the platform puts it.
 pub const SHARED: &[MpvOption] = &[
     // No user configuration, no scripts, no files written.
     required("config", "no"),
@@ -47,20 +49,12 @@ pub const SHARED: &[MpvOption] = &[
     optional("ytdl", "no"),
     required("access-references", "no"),
     required("demuxer-lavf-o", "protocol_whitelist=[file]"),
-    // Video is drawn through the render API on macOS, or via `wid` on Windows.
-    #[cfg(target_os = "macos")]
-    required("vo", "libmpv"),
-    #[cfg(target_os = "windows")]
-    required("vo", "gpu"),
+    required("vo", engine::VIDEO_OUTPUT),
 ];
 
 /// The core that plays.
 pub const PLAYBACK: &[MpvOption] = &[
-    // Hardware decoding per platform, with software fallback.
-    #[cfg(target_os = "macos")]
-    required("hwdec", "videotoolbox,videotoolbox-copy,no"),
-    #[cfg(target_os = "windows")]
-    required("hwdec", "auto-safe,no"),
+    required("hwdec", engine::HARDWARE_DECODING),
     required("sub-auto", "fuzzy"),
     required("keep-open", "yes"),
     required("idle", "yes"),
@@ -75,7 +69,7 @@ pub const PLAYBACK: &[MpvOption] = &[
 /// The core behind the seek bar: it stands still, makes no sound, opens no
 /// other file, reads as little as it can and draws as cheaply as it can.
 pub const PREVIEW: &[MpvOption] = &[
-    required("hwdec", "videotoolbox,videotoolbox-copy,no"),
+    required("hwdec", engine::HARDWARE_DECODING),
     required("pause", "yes"),
     required("keep-open", "yes"),
     required("idle", "yes"),

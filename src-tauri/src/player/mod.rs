@@ -6,38 +6,15 @@
 
 mod choices;
 pub mod commands;
-#[cfg(target_os = "macos")]
-#[path = "embed_macos.rs"]
-mod embed;
-#[cfg(target_os = "windows")]
-#[path = "embed_windows.rs"]
-mod embed;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-#[path = "embed_unsupported.rs"]
-mod embed;
-mod ffi;
+pub(crate) mod ffi;
 mod file_state;
-#[cfg(target_os = "macos")]
-mod gl;
-mod keys;
+pub(crate) mod keys;
 mod model;
-mod mpv;
-#[cfg(target_os = "macos")]
-mod now_playing;
-#[cfg(not(target_os = "macos"))]
-#[path = "now_playing_unsupported.rs"]
-mod now_playing;
-#[cfg(target_os = "macos")]
-mod objc;
+pub(crate) mod mpv;
 mod options;
 mod prefs;
-#[cfg(target_os = "macos")]
-mod previews;
-#[cfg(not(target_os = "macos"))]
-#[path = "previews_unsupported.rs"]
-mod previews;
 mod segments;
-mod session;
+pub(crate) mod session;
 #[cfg(debug_assertions)]
 pub mod smoke;
 mod store;
@@ -60,6 +37,8 @@ use self::session::Session;
 use crate::db::queries::{self, PlaybackItem};
 use crate::error::{AppError, AppResult};
 use crate::jobs;
+use crate::platform::surface::VideoSurface;
+use crate::platform::{self, menu, now_playing, KeyHandler, MediaInfo};
 use crate::state::{lock, AppState};
 
 /// What the app asks of a video engine.
@@ -148,7 +127,7 @@ pub fn install(app: &AppHandle) {
     now_playing::install(app);
 }
 
-fn now_playing_info(item: &PlaybackItem) -> now_playing::Info {
+fn now_playing_info(item: &PlaybackItem) -> MediaInfo {
     let episode = match (item.season, item.episode) {
         (Some(season), Some(episode)) => {
             let code = format!("S{season} E{episode}");
@@ -159,7 +138,7 @@ fn now_playing_info(item: &PlaybackItem) -> now_playing::Info {
         }
         _ => None,
     };
-    now_playing::Info {
+    MediaInfo {
         file_id: item.file_id,
         title: item.title.clone(),
         subtitle: episode,
@@ -208,7 +187,7 @@ impl Default for PlayerHost {
 }
 
 impl PlayerHost {
-    fn session(&self) -> Option<Arc<Session>> {
+    pub(crate) fn session(&self) -> Option<Arc<Session>> {
         lock(&self.current).clone()
     }
 
@@ -289,7 +268,7 @@ impl PlayerHost {
         }
         *lock(&self.current) = Some(session);
         now_playing::begin(now_playing_info(&item));
-        crate::menu::set_playing(app, true, item.next.is_some());
+        menu::set_playing(app, true, item.next.is_some());
         log::info!("playing file {file_id} (embedded: {embedded})");
         Ok(Opened {
             embedded,
@@ -312,12 +291,8 @@ impl PlayerHost {
     }
 
     /// Embeds the video in the main window, or opens the fallback window.
-    fn create_surface(
-        &self,
-        app: &AppHandle,
-        session: &Arc<Session>,
-    ) -> AppResult<embed::VideoSurface> {
-        match embed::VideoSurface::embed(app, &session.mpv) {
+    fn create_surface(&self, app: &AppHandle, session: &Arc<Session>) -> AppResult<VideoSurface> {
+        match VideoSurface::embed(app, &session.mpv) {
             Ok(surface) => {
                 // The HTML controls replace mpv's own on-screen display.
                 session.mpv.set("osd-level", "0")?;
@@ -326,7 +301,7 @@ impl PlayerHost {
             Err(error) => {
                 log::warn!("cannot embed the video, using a separate window: {error}");
                 let keys = fallback_keys(app.clone(), Arc::downgrade(session));
-                let surface = embed::VideoSurface::open_window(app, &session.mpv, keys)?;
+                let surface = VideoSurface::open_window(app, &session.mpv, keys)?;
                 // mpv's built-in bar and messages stand in for controls.
                 session.mpv.set("osd-level", "1")?;
                 Ok(surface)
@@ -350,7 +325,7 @@ impl PlayerHost {
             };
         }
         now_playing::end(session.file_id);
-        crate::menu::set_playing(app, false, false);
+        menu::set_playing(app, false, false);
         session.close(app, on_main_thread)
     }
 
@@ -388,12 +363,13 @@ impl PlayerHost {
 
 /// Handles the fallback window's keys. Runs on the main thread, so it only
 /// queues work.
-fn fallback_keys(app: AppHandle, session: std::sync::Weak<Session>) -> embed::KeyHandler {
+fn fallback_keys(app: AppHandle, session: std::sync::Weak<Session>) -> KeyHandler {
     Arc::new(move |code, characters, modifiers| {
         let Some(session) = session.upgrade() else {
             return;
         };
-        match keys::key_action(code, characters, modifiers) {
+        let special = platform::keys::special_name(code);
+        match keys::key_action(special, characters, modifiers) {
             KeyAction::Close => {
                 let app = app.clone();
                 thread::spawn(move || {
@@ -445,5 +421,6 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+// Drives the real engine through macOS's off-screen renderer.
+#[cfg(all(test, target_os = "macos"))] // platform-ok
 mod engine_tests;

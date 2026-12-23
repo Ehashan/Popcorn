@@ -16,14 +16,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::file_state::{Setup, SyncKind};
-use super::gl::Renderer;
 use super::mpv::{Event, EventReader, Mpv};
 use super::prefs::{SubBackground, SubColor, SubtitleStyle};
 use super::segments::{self, Markers, Span};
 use super::track_choice::{self, SavedChoice, SubMode, SubPick};
 use super::{model, style, Player};
+use crate::platform::Renderer;
 
-#[link(name = "OpenGL", kind = "framework")]
+#[link(name = "OpenGL", kind = "framework")] // platform-ok
 extern "C" {
     fn CGLSetCurrentContext(context: *mut c_void) -> c_int;
     fn glGenFramebuffers(count: c_int, names: *mut u32);

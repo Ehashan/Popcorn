@@ -2,6 +2,7 @@
 
 import { api, errorMessage } from '../api.js';
 import { button, h, icon } from '../dom.js';
+import { MOD_KEY, SHIFT_KEY, THIS_COMPUTER } from '../platform.js';
 import { pref, setPref } from '../prefs.js';
 import { state } from '../state.js';
 import { currentTheme, setTheme, THEME_CHANGED } from '../theme.js';
@@ -36,21 +37,17 @@ const SECTIONS = [
 ];
 const sectionOf = (id) => SECTIONS.find((section) => section.id === id);
 
-const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform);
-const MOD = IS_MAC ? '⌘' : 'Ctrl';
-const SHIFT = IS_MAC ? '⇧' : 'Shift';
-
-/** The keys the app really handles: main.js, views/player.js and menu.rs. */
+/** The keys the app really handles: main.js, views/player.js and platform/macos/menu.rs. */
 const SHORTCUTS = [
   [
     'Library',
     [
-      ['Search', [MOD, 'K']],
-      ['Home, Movies, TV Shows', [MOD, '1 2 3']],
+      ['Search', [MOD_KEY, 'K']],
+      ['Home, Movies, TV Shows', [MOD_KEY, '1 2 3']],
       ['Go back', ['Esc']],
-      ['Open settings', [MOD, ',']],
-      ['Rescan library', [MOD, 'R']],
-      ['Switch theme', [SHIFT, MOD, 'L']],
+      ['Open settings', [MOD_KEY, ',']],
+      ['Rescan library', [MOD_KEY, 'R']],
+      ['Switch theme', [SHIFT_KEY, MOD_KEY, 'L']],
       ['Next or previous featured title', ['←', '→'], 'On Home, near the top.'],
     ],
   ],
@@ -59,14 +56,14 @@ const SHORTCUTS = [
     [
       ['Play or pause', ['Space']],
       ['Back or forward 10 seconds', ['←', '→']],
-      ['Back or forward 1 minute', ['⇧', '←', '→']],
+      ['Back or forward 1 minute', [SHIFT_KEY, '←', '→']],
       ['Volume up or down', ['↑', '↓']],
       ['Mute', ['M']],
       ['Full screen', ['F']],
       ['Next subtitle track', ['S']],
       ['Next audio track', ['A']],
       ['Subtitles earlier or later', ['Z', 'X'], 'In steps of 0.1 seconds.'],
-      ['Audio earlier or later', ['⇧', 'Z', 'X'], 'In steps of 0.1 seconds.'],
+      ['Audio earlier or later', [SHIFT_KEY, 'Z', 'X'], 'In steps of 0.1 seconds.'],
       ['Previous or next chapter', ['[', ']']],
       ['Skip the intro or credits', ['↩'], 'While the Skip button is showing.'],
       ['Episode list', ['E'], 'For TV shows.'],
@@ -658,7 +655,7 @@ export default {
           ),
           row(
             'Image cache',
-            'Posters and backdrops stored on this Mac.',
+            `Posters and backdrops stored on ${THIS_COMPUTER}.`,
             action(
               'Clear cache',
               'clear-cache',

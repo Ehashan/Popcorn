@@ -62,6 +62,7 @@ impl Mpv {
     }
 
     /// The quiet core that only makes seek bar previews.
+    #[allow(dead_code)] // Not every system has previews.
     pub fn preview(extra: &[(&str, &str)]) -> AppResult<Arc<Self>> {
         Self::with_options(options::PREVIEW, extra)
     }
@@ -99,7 +100,7 @@ impl Mpv {
         Ok(Arc::new(mpv))
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[allow(dead_code)] // For systems that draw the video themselves.
     pub fn api(&self) -> &'static Api {
         self.api
     }

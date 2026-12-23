@@ -3,6 +3,7 @@
 // This file runs the session; the parts on screen are in `../player/`.
 
 import { api, listen } from '../api.js';
+import { isBackShortcut } from '../platform.js';
 import { state } from '../state.js';
 import { toast, toastError } from '../components/toast.js';
 import { buildUi } from '../player/controls.js';
@@ -525,7 +526,7 @@ function cycleTrack(s, kind) {
 export function playerKey(event) {
   const s = session;
   if (!s) return;
-  if (event.metaKey && event.key === '[') {
+  if (isBackShortcut(event)) {
     event.preventDefault();
     closePlayer();
     return;

@@ -3,12 +3,7 @@
 use std::time::Duration;
 
 use crate::error::{AppError, AppResult};
-
-pub struct Frame {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
+use crate::platform::Frame;
 
 pub struct Previews;
 

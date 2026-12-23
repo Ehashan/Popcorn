@@ -1,13 +1,12 @@
-//! Platforms without a video surface yet. `embed_macos.rs` has the real one.
+//! Platforms without a video surface yet. See `macos/surface.rs` for a real one.
 
 use std::sync::Arc;
 
 use tauri::AppHandle;
 
-use super::mpv::Mpv;
 use crate::error::{AppError, AppResult};
-
-pub type KeyHandler = Arc<dyn Fn(u16, &str, usize) + Send + Sync>;
+use crate::platform::KeyHandler;
+use crate::player::mpv::Mpv;
 
 #[derive(Clone)]
 pub struct VideoSurface;

@@ -2,6 +2,7 @@
 
 import { api, errorMessage, listen } from './api.js';
 import { button, h, icon } from './dom.js';
+import { IS_MAC, isBackShortcut, MOD_KEY, OS_CLASS } from './platform.js';
 import { state } from './state.js';
 import { currentTheme, syncWindowTheme, THEME_CHANGED, toggleTheme } from './theme.js';
 import { moveFocus } from './components/keyboard-nav.js';
@@ -309,7 +310,7 @@ function onKeyDown(event) {
   // An open dialog handles its own keys.
   if (event.defaultPrevented || document.querySelector('dialog[open]')) return;
   const onboardingScreen = current()?.name === 'onboarding';
-  if ((event.metaKey && event.key === '[') || (event.altKey && event.key === 'ArrowLeft')) {
+  if (isBackShortcut(event)) {
     event.preventDefault();
     back();
   } else if (
@@ -319,7 +320,7 @@ function onKeyDown(event) {
   ) {
     event.preventDefault();
     focusSearch();
-  } else if (!isMac() && event.ctrlKey && !event.altKey && !event.metaKey) {
+  } else if (!IS_MAC && event.ctrlKey && !event.altKey && !event.metaKey) {
     const k = event.key.toLowerCase();
     if (event.shiftKey && k === 'l') {
       event.preventDefault();
@@ -350,7 +351,7 @@ function onKeyUp(event) {
   if (playerActive() && event.key === ' ') event.preventDefault();
 }
 
-/** Items of the native menu bar (see src-tauri/src/menu.rs). */
+/** Items of the native menu bar (see src-tauri/src/platform/macos/menu.rs). */
 function onMenuCommand(id) {
   if (id === 'theme') {
     toggleTheme();
@@ -384,8 +385,6 @@ function paintThemeToggle() {
   toggle.title = label;
 }
 
-const isMac = () => /Mac|iPhone|iPad/i.test(navigator.platform);
-
 function initChrome() {
   document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
   window.addEventListener(THEME_CHANGED, paintThemeToggle);
@@ -395,10 +394,7 @@ function initChrome() {
     control.addEventListener('click', () => navigate(control.dataset.route));
   }
   document.getElementById('search-box').prepend(icon('search'));
-  if (!isMac()) {
-    const kbd = document.querySelector('#search-box kbd');
-    if (kbd) kbd.textContent = 'Ctrl K';
-  }
+  if (!IS_MAC) document.querySelector('#search-box kbd').textContent = `${MOD_KEY} K`;
   searchInput.addEventListener('input', onSearchInput);
   searchInput.addEventListener('keydown', onSearchKey);
   app.addEventListener('scroll', onScroll, { passive: true });
@@ -414,7 +410,7 @@ async function boot() {
     );
     return;
   }
-  document.documentElement.classList.add('tauri', isMac() ? 'os-macos' : 'os-windows');
+  document.documentElement.classList.add('tauri', OS_CLASS);
   syncWindowTheme();
   try {
     const onScan = scanStatus();

@@ -21,9 +21,10 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 use super::gl::{self, CglContext, CglPixelFormat, Renderer};
-use super::mpv::Mpv;
 use super::objc::{self, msg, Id, Method, Rect, Sel, NIL};
 use crate::error::{AppError, AppResult};
+use crate::platform::KeyHandler;
+use crate::player::mpv::Mpv;
 use crate::state::lock;
 
 #[link(name = "QuartzCore", kind = "framework")]
@@ -49,10 +50,6 @@ const FULLSCREEN_AUXILIARY: usize = 1 << 8;
 const HIDE_DOCK_AND_MENU: usize = 1 | 4;
 /// `NSActivityUserInitiated | NSActivityIdleDisplaySleepDisabled`
 const KEEP_DISPLAY_AWAKE: u64 = 0x00FF_FFFF | (1 << 40);
-
-/// Receives key presses in the fallback window: key code, characters,
-/// modifier flags. Called on the main thread, so it must not block.
-pub type KeyHandler = Arc<dyn Fn(u16, &str, usize) + Send + Sync>;
 
 static KEY_HANDLER: Mutex<Option<KeyHandler>> = Mutex::new(None);
 
