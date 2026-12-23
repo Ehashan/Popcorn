@@ -5,7 +5,7 @@
 # the result depends only on macOS system libraries and frameworks.
 # Nothing is installed outside <repo>/build/.
 #
-# Usage: scripts/build-libmpv.sh [--force]
+# Usage: packaging/macos/build-libmpv.sh [--force]
 # Needs: Xcode Command Line Tools, meson, ninja, pkgconf  (brew install meson ninja pkgconf)
 # Output: build/prefix/lib/libmpv.2.dylib and build/prefix/share/licenses/
 set -euo pipefail
@@ -48,7 +48,7 @@ FASTFLOAT_SHA256=0bf4277827259720028bbef6c11d400f07482608bea5952b289baaef6af141a
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="$ROOT/build"
 DOWNLOADS="$BUILD/downloads"
 SRC="$BUILD/src"

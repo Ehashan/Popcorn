@@ -17,8 +17,6 @@
         "minWidth": 1000,
         "minHeight": 650,
         "theme": "Dark",
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true,
         "backgroundColor": "#101011"
       }
     ],
@@ -26,13 +24,14 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' asset: http://asset.localhost https://image.tmdb.org; connect-src ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$DATA/Popcorn/images/**"]
+        "scope": [
+          "$DATA/Popcorn/images/**"
+        ]
       }
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg"],
     "category": "Video",
     "license": "GPL-3.0-only",
     "icon": [
@@ -41,9 +40,6 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ],
-    "macOS": {
-      "minimumSystemVersion": "13.0"
-    }
+    ]
   }
 }

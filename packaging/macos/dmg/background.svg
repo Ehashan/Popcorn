@@ -1,6 +1,6 @@
 <!--
   The DMG window background, 660x420 points. Finder places the two icons at
-  ICON_* in scripts/package.sh, either side of the arrow.
+  ICON_* in packaging/macos/package.sh, either side of the arrow.
 
   Finder always draws icon labels in black over a background image, which
   cannot be read on a dark one. So Finder's labels sit to the right of the

@@ -1,4 +1,5 @@
 {
+  "$schema": "https://schema.tauri.app/config/2",
   "app": {
     "windows": [
       {
@@ -15,9 +16,13 @@
     ]
   },
   "bundle": {
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "resources": {
-      "../build/windows/libmpv-2.dll": "libmpv-2.dll"
+      "../build/windows/libmpv-2.dll": "libmpv-2.dll",
+      "../build/windows/licenses/": "licenses/"
     }
   }
 }

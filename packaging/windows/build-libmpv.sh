@@ -5,12 +5,12 @@
 # the result depends only on standard Windows system DLLs.
 # Nothing is installed outside <repo>/build/.
 #
-# Usage: scripts/build-libmpv-windows.sh [--force]
-# Output: build/windows/libmpv-2.dll
+# Usage: packaging/windows/build-libmpv.sh [--force]
+# Output: build/windows/libmpv-2.dll and build/windows/licenses/
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Pinned versions and SHA-256 checksums (matching scripts/build-libmpv.sh).
+# Pinned versions and SHA-256 checksums (matching packaging/macos/build-libmpv.sh).
 # ---------------------------------------------------------------------------
 MPV_VERSION=0.42.0
 MPV_SHA256=bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
@@ -43,7 +43,7 @@ FASTFLOAT_SHA256=0bf4277827259720028bbef6c11d400f07482608bea5952b289baaef6af141a
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="$ROOT/build"
 DOWNLOADS="$BUILD/downloads"
 SRC="$BUILD/src"
@@ -60,7 +60,7 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 [[ "$ROOT" != *" "* ]] || die "the repository path must not contain spaces: $ROOT"
 
 SCRIPT_HASH="$(sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1)"
-if [[ "${1:-}" != "--force" && -f "$OUT_DLL" && -f "$STAMP" && "$(cat "$STAMP")" == "$SCRIPT_HASH" ]]; then
+if [[ "${1:-}" != "--force" && -f "$OUT_DLL" && -d "$OUT_DIR/licenses" && -f "$STAMP" && "$(cat "$STAMP")" == "$SCRIPT_HASH" ]]; then
   log "libmpv-2.dll is up to date: $OUT_DLL (use --force to rebuild)"
   exit 0
 fi
@@ -286,6 +286,27 @@ BUILT_DLL="$PREFIX/bin/libmpv-2.dll"
 [[ -f "$BUILT_DLL" ]] || die "mpv did not produce $BUILT_DLL"
 cp "$BUILT_DLL" "$OUT_DLL"
 strip --strip-unneeded "$OUT_DLL"
+
+# License texts travel with the app (GPL requirement).
+license() { # license <component> <files relative to its source dir...>
+  local name="$1" file
+  shift
+  mkdir -p "$OUT_DIR/licenses/$name"
+  for file in "$@"; do
+    cp "$SRC/$name/$file" "$OUT_DIR/licenses/$name/"
+  done
+}
+rm -rf "$OUT_DIR/licenses"
+license mpv Copyright LICENSE.GPL LICENSE.LGPL
+license ffmpeg LICENSE.md COPYING.LGPLv2.1
+license dav1d COPYING
+license libplacebo LICENSE 3rdparty/fast_float/LICENSE-MIT
+license libass COPYING
+license freetype LICENSE.TXT docs/FTL.TXT docs/GPLv2.TXT
+license fribidi COPYING
+license harfbuzz COPYING
+cp "$ROOT/LICENSE" "$OUT_DIR/licenses/Popcorn-GPL-3.0.txt"
+cp "$ROOT/docs/THIRD_PARTY.md" "$OUT_DIR/licenses/"
 
 log "Verifying DLL imports"
 objdump -p "$OUT_DLL" | grep -i "DLL Name:"

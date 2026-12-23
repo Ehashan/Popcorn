@@ -3,12 +3,12 @@
 # makes the install names relocatable, and signs the dylibs and then the app.
 # Safe to run repeatedly on the same app.
 #
-# Usage: scripts/bundle-dylibs.sh [path/to/Popcorn.app]
+# Usage: packaging/macos/bundle-dylibs.sh [path/to/Popcorn.app]
 # Env:   LIBMPV_DIR         where libmpv.2.dylib was built (default build/prefix/lib)
 #        CODESIGN_IDENTITY  a "Developer ID Application: ..." identity. Default "-" (ad-hoc).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APP="${1:-$ROOT/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Popcorn.app}"
 APP="${APP%/}"
 LIBDIR="${LIBMPV_DIR:-$ROOT/build/prefix/lib}"
@@ -19,7 +19,7 @@ FRAMEWORKS="$APP/Contents/Frameworks"
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 [[ -d "$APP/Contents/MacOS" ]] || die "not an app bundle: $APP"
-[[ -f "$LIBDIR/libmpv.2.dylib" ]] || die "$LIBDIR/libmpv.2.dylib not found. Run scripts/build-libmpv.sh first"
+[[ -f "$LIBDIR/libmpv.2.dylib" ]] || die "$LIBDIR/libmpv.2.dylib not found. Run packaging/macos/build-libmpv.sh first"
 
 # Install names a Mach-O file links to, without its own id.
 deps_of() {

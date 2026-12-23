@@ -2,12 +2,12 @@
 # Prints where the bytes in Popcorn.app go and fails if the app is over 50 MB.
 # Sizes are the sum of file sizes, in decimal megabytes (as Finder shows them).
 #
-# Usage: scripts/check-size.sh [path/to/Popcorn.app] [path/to/Popcorn.dmg]
+# Usage: packaging/macos/check-size.sh [path/to/Popcorn.app] [path/to/Popcorn.dmg]
 set -euo pipefail
 
 LIMIT_BYTES=50000000
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APP="${1:-$ROOT/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Popcorn.app}"
 APP="${APP%/}"
 DMG="${2:-}"

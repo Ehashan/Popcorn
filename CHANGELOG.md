@@ -19,6 +19,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Episode list** inside the player, with season picker, images and progress.
 - **Seek previews:** a small picture of the video under the pointer on the seek bar.
 - **Autoplay next episode** switch.
+- **Windows (x64) support**, with `.exe` and `.msi` installers. Contributed by
+  [@Ehashan](https://github.com/Ehashan). Seek previews and media keys are macOS only for now.
 
 ### Changed
 

@@ -2,13 +2,13 @@
 # Builds the distributable: Popcorn.app with libmpv inside, and a DMG made from it.
 # Tauri's own DMG step is skipped because it would run before libmpv is bundled.
 #
-# Usage: scripts/package.sh [extra "cargo tauri build" arguments]
+# Usage: packaging/macos/package.sh [extra "cargo tauri build" arguments]
 # Env:   CODESIGN_IDENTITY  optional Developer ID identity (default: ad-hoc)
-# Needs: Rust, tauri-cli v2, and the build tools of scripts/build-libmpv.sh
+# Needs: Rust, tauri-cli v2, and the build tools of packaging/macos/build-libmpv.sh
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPTS="$ROOT/scripts"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPTS="$ROOT/packaging/macos"
 TARGET=aarch64-apple-darwin
 BUNDLE="${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}/$TARGET/release/bundle"
 APP="$BUNDLE/macos/Popcorn.app"
@@ -59,7 +59,7 @@ ln -s /Applications "$STAGING/Applications"
 tiffutil -cathidpicheck "$SCRIPTS/dmg/background.png" "$SCRIPTS/dmg/background@2x.png" \
   -out "$STAGING/.background/background.tiff" >/dev/null
 
-# The window's content: 660x420, matching scripts/dmg/background.svg, with
+# The window's content: 660x420, matching packaging/macos/dmg/background.svg, with
 # the icons on either side of its arrow. Finder's bounds include the title bar.
 WINDOW_W=660
 WINDOW_H=420

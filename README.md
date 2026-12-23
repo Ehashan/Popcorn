@@ -165,6 +165,8 @@ Found a bug, a file that isn't recognized, or have an idea?
 see [CONTRIBUTING.md](CONTRIBUTING.md) to get started, and [CHANGELOG.md](CHANGELOG.md) for
 what's new in each version.
 
+Thanks to [@Ehashan](https://github.com/Ehashan), who brought Popcorn to Windows.
+
 Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 ---
@@ -208,14 +210,19 @@ src-tauri/            Rust app
     library/          file name parsing, grouping, scanning, watching, search
     tmdb/             TMDB client, matching, metadata, image cache, fetch queue
     player/           libmpv bindings, embedding in the window, playback session
+    platform/         everything that differs between macOS and Windows
     progress.rs       resume points and watched state
   capabilities/       which commands the window may call
   tauri.conf.json     app config, including the Content Security Policy
+  tauri.*.conf.json   what one system adds: window style and installer types
 ui/                   the interface (served from disk, no build step)
   css/tokens.css      every color in the app
   js/views/           screens (home, movies, shows, details, search, player, settings)
   js/components/      shared pieces (poster grid, hero, rows, toasts…)
-scripts/              libmpv build, dylib bundling, packaging and checks
+  js/platform.js      names and shortcuts that differ between systems
+packaging/macos/      libmpv build, app bundle and DMG
+packaging/windows/    libmpv build, .exe and .msi installers
+scripts/              project rule checks
 docs/                 API contract, third-party licenses, README images
 ```
 
@@ -233,7 +240,7 @@ No Homebrew libraries are linked. The first build takes a few minutes:
 
 ```sh
 brew install meson ninja pkgconf   # build tools only
-scripts/build-libmpv.sh
+packaging/macos/build-libmpv.sh
 ```
 
 In development, point the app at that library (otherwise a Homebrew `mpv`, if installed, is used):
@@ -241,6 +248,18 @@ In development, point the app at that library (otherwise a Homebrew `mpv`, if in
 ```sh
 POPCORN_LIBMPV="$PWD/build/prefix/lib/libmpv.2.dylib" cargo tauri dev
 ```
+
+On Windows, see [Windows installers](#windows-installers).
+
+### How the layers fit together
+
+| Layer | Where | Changes when |
+|---|---|---|
+| Features | everything else in `src-tauri/src/` and `ui/` | you build something new |
+| Platform | `src-tauri/src/platform/`, `ui/js/platform.js` | a feature needs something from the system |
+| Packaging | `packaging/`, `tauri.*.conf.json`, `.github/workflows/build-*.yml` | an installer changes |
+
+Features never ask which system they run on. `scripts/check-platform.sh` fails if they do.
 
 ### Checks
 
@@ -251,27 +270,46 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-`scripts/check-colors.sh` fails if a color is written anywhere outside `ui/css/tokens.css`.
+`scripts/check-colors.sh` fails if a color is written anywhere outside `ui/css/tokens.css`, and
+`scripts/check-platform.sh` if code for one system is outside the platform layer. All of this runs
+on macOS and Windows for every pull request.
 
 ### Packaging a release
 
 ```sh
-scripts/package.sh
+packaging/macos/package.sh
 ```
 
 This builds `Popcorn.app` and the DMG with libmpv bundled inside, and fails if the app is over
 50 MB. The results are in `src-tauri/target/aarch64-apple-darwin/release/bundle/`. Use this script
 rather than `cargo tauri build` alone, which does not bundle libmpv.
 
-Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which
-tests, builds the DMG and attaches it to a GitHub release. Signing and notarization run only when
-the `APPLE_*` repository secrets are set.
+#### Windows installers
+
+On a Windows 10 or 11 PC (x64), in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1
+```
+
+The script lists anything that is missing (Rust, the Visual C++ build tools, MSYS2) and how to
+install it. The installers are in `src-tauri\target\release\bundle\`. Windows warns about an
+unknown publisher, because they are not signed.
+
+#### Publishing
+
+1. Create `release/X.Y` from `development`. Every push to it builds and tries out all installers.
+2. Only fix problems there, and bring each fix back to `development`.
+3. Tag the release branch `vX.Y.Z`. [`release.yml`](.github/workflows/release.yml) runs the
+   checks, builds the DMG, `.exe` and `.msi`, and publishes them together.
+
+Signing and notarization on macOS run only when the `APPLE_*` repository secrets are set.
 
 ### Changing colors
 
 Every color in the interface is a token in [ui/css/tokens.css](ui/css/tokens.css). Edit a base
 color there and every solid and transparent shade follows. If you change the dark `--c-velvet`,
-also change `backgroundColor` in `src-tauri/tauri.conf.json`.
+also change `backgroundColor` in the `src-tauri/tauri*.conf.json` files.
 
 ### Further docs
 
