@@ -1,0 +1,59 @@
+# What test-playback.mjs needs from Windows itself: real key presses, the state
+# of the app's window, and pictures of the screen. Loaded, not run.
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Popcorn -Name Win -MemberDefinition @"
+[DllImport("user32")] public static extern bool SetForegroundWindow(System.IntPtr h);
+[DllImport("user32")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32")] public static extern bool ShowWindow(System.IntPtr h, int how);
+[DllImport("user32")] public static extern bool IsZoomed(System.IntPtr h);
+"@
+
+function AppWindow {
+  $app = Get-Process popcorn -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  if (-not $app) { throw "Popcorn has no window" }
+  $app.MainWindowHandle
+}
+# Goes to whatever has the keyboard, as a real key press does.
+function Press([string]$keys) {
+  $window = AppWindow
+  if ([Popcorn.Win]::GetForegroundWindow() -ne $window) {
+    [void][Popcorn.Win]::SetForegroundWindow($window)
+    Start-Sleep -Milliseconds 200
+  }
+  [System.Windows.Forms.SendKeys]::SendWait($keys)
+}
+function Maximize { [void][Popcorn.Win]::ShowWindow((AppWindow), 3) }
+function Normal { [void][Popcorn.Win]::ShowWindow((AppWindow), 9) }
+function CloseApp { [void](Get-Process popcorn).CloseMainWindow() }
+function AppRuns { [bool](Get-Process popcorn -ErrorAction SilentlyContinue) }
+
+# Saves a picture of the screen. Prints how much of the middle is lit (percent)
+# and a checksum of it, which changes when the picture moves.
+function Picture([string]$file) {
+  $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $image = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+  $canvas = [System.Drawing.Graphics]::FromImage($image)
+  $canvas.CopyFromScreen(0, 0, 0, 0, $image.Size)
+  $image.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+  $lit = 0; $sum = 0L
+  for ($x = 0; $x -lt 30; $x++) {
+    for ($y = 0; $y -lt 30; $y++) {
+      $p = $image.GetPixel([int]($screen.Width * (0.3 + $x / 75)), [int]($screen.Height * (0.3 + $y / 75)))
+      if ([Math]::Max($p.R, [Math]::Max($p.G, $p.B)) -gt 60) { $lit++ }
+      $sum = ($sum * 31 + $p.ToArgb()) % 1000000007
+    }
+  }
+  $canvas.Dispose(); $image.Dispose()
+  "$([int]($lit / 9)) $sum"
+}
+# The file selected in an open Explorer window.
+function SelectedFile {
+  foreach ($window in (New-Object -ComObject Shell.Application).Windows()) {
+    foreach ($item in $window.Document.SelectedItems()) { $item.Path }
+  }
+}
+function CloseExplorer {
+  foreach ($window in @((New-Object -ComObject Shell.Application).Windows())) { $window.Quit() }
+}

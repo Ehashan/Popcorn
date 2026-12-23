@@ -1,14 +1,19 @@
-# Installs the .exe silently, checks that libmpv loads and that the app stays
+# Installs the .exe or .msi silently, checks that libmpv loads and that the app stays
 # open. Meant for CI: it replaces an installed Popcorn and leaves it installed.
 #
-# Usage: packaging\windows\test-install.ps1 -Installer <path to the .exe>
+# Usage: packaging\windows\test-install.ps1 -Installer <path to the .exe or .msi>
 param([Parameter(Mandatory = $true)][string]$Installer)
 $ErrorActionPreference = "Stop"
 
-$setup = Start-Process -FilePath $Installer -ArgumentList "/S" -Wait -PassThru
+if ($Installer.EndsWith(".msi")) {
+  $setup = Start-Process msiexec -ArgumentList "/i", "`"$Installer`"", "/qn", "/norestart" -Wait -PassThru
+  $folder = Join-Path $env:ProgramFiles "Popcorn"
+} else {
+  $setup = Start-Process -FilePath $Installer -ArgumentList "/S" -Wait -PassThru
+  $folder = Join-Path $env:LOCALAPPDATA "Popcorn"
+}
 if ($setup.ExitCode -ne 0) { throw "The installer failed (exit code $($setup.ExitCode))" }
 
-$folder = Join-Path $env:LOCALAPPDATA "Popcorn"
 $app = Join-Path $folder "popcorn.exe"
 $dll = Join-Path $folder "libmpv-2.dll"
 foreach ($file in $app, $dll, (Join-Path $folder "licenses\THIRD_PARTY.md")) {

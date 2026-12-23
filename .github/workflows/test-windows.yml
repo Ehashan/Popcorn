@@ -1,0 +1,102 @@
+name: Test Windows
+
+# Installs the finished installers on a clean Windows and uses the app: real
+# key presses, real videos. The pictures it takes are kept as an artifact.
+on:
+  workflow_call:
+  # Temporary, like the one in build-windows.yml: tries changed tests on an
+  # installer that is already built.
+  push:
+    branches: [feature/windows-support]
+    paths: [.github/workflows/test-windows.yml, "packaging/windows/*test-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  INSTALLER_RUN: ${{ github.workflow == 'Test Windows' && '51334142642' || github.run_id }}
+
+jobs:
+  clips:
+    name: Test videos
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: clips
+          key: test-clips-${{ hashFiles('packaging/windows/make-test-clips.sh') }}
+      - name: Make the videos
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          packaging/windows/make-test-clips.sh clips
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-clips
+          path: clips
+          retention-days: 1
+          if-no-files-found: error
+
+  playback:
+    name: Playback and keys
+    needs: clips
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: Popcorn-windows
+          path: installers
+          run-id: ${{ env.INSTALLER_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-clips
+          path: clips
+      - name: Install
+        run: |
+          $setup = Get-ChildItem installers -Recurse -Filter *.exe | Select-Object -First 1
+          packaging\windows\test-install.ps1 -Installer $setup.FullName
+      - name: Full HD screen
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Use the app
+        run: node packaging/windows/test-playback.mjs clips results
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-test-pictures
+          path: results
+          retention-days: 14
+
+  msi:
+    name: The .msi installer
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: Popcorn-windows
+          path: installers
+          run-id: ${{ env.INSTALLER_RUN }}
+          github-token: ${{ github.token }}
+      - name: Install and open it
+        run: |
+          $setup = Get-ChildItem installers -Recurse -Filter *.msi | Select-Object -First 1
+          packaging\windows\test-install.ps1 -Installer $setup.FullName
