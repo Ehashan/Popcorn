@@ -121,6 +121,25 @@ function episodeRow(show, episode, ctx) {
   );
 }
 
+/** Lists every season. A show with only one has nothing to pick. */
+function seasonPicker(seasons, selected, onSelect) {
+  if (seasons.length < 2) {
+    return h('span', { class: 'season-only', text: seasons.map(seasonName).join('') });
+  }
+  const select = h(
+    'select',
+    {
+      class: 'select',
+      'aria-label': 'Season',
+      dataset: { focusKey: 'season' },
+      onChange: () => onSelect(Number(select.value)),
+    },
+    seasons.map((s) => h('option', { value: String(s.number), text: seasonName(s) })),
+  );
+  select.value = String(selected);
+  return h('span', { class: 'select-wrap' }, select);
+}
+
 export default {
   load: (params) => api.getTitle(params.id),
   build(show, ctx) {
@@ -130,21 +149,12 @@ export default {
       ctx.ui.season = numbers.includes(target) ? target : numbers[0];
     }
     const list = h('ul', { class: 'episodes', dataset: { navGroup: 'list' } });
-    const tabs = show.seasons.map((season) =>
-      h('button', {
-        type: 'button',
-        text: seasonName(season),
-        dataset: { focusKey: `season:${season.number}` },
-        onClick: () => select(season.number),
-      }),
-    );
-    function select(number) {
+    function showSeason(number) {
       ctx.ui.season = number;
-      tabs.forEach((tab, i) => tab.setAttribute('aria-pressed', String(numbers[i] === number)));
       const season = show.seasons.find((s) => s.number === number);
       list.replaceChildren(...(season?.episodes ?? []).map((e) => episodeRow(show, e, ctx)));
     }
-    select(ctx.ui.season);
+    showSeason(ctx.ui.season);
 
     const episodes = show.seasons.flatMap((s) => s.episodes);
     const seasons = plural(show.seasons.length, 'season');
@@ -163,7 +173,7 @@ export default {
             'div',
             { class: 'seasons' },
             h('h2', { text: 'Episodes' }),
-            h('div', { class: 'seg', role: 'group', 'aria-label': 'Season' }, tabs),
+            seasonPicker(show.seasons, ctx.ui.season, showSeason),
           ),
           list,
           castSection(show.cast),
