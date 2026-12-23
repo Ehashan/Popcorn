@@ -2,6 +2,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+use super::join::join_same_shows;
 use crate::error::AppResult;
 use crate::library::group::TitleKind;
 use crate::tmdb::fetch::{Fetched, Image};
@@ -234,6 +235,9 @@ pub fn save(
                 episode.still_path
             ],
         )?;
+    }
+    if target.kind == TitleKind::Show {
+        join_same_shows(&tx)?;
     }
     tx.commit()?;
     Ok(true)

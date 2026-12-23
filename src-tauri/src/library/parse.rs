@@ -38,6 +38,12 @@ static NXNN: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)(?:^|[^a-z0-9])(\d{1,2})x(\d{2,3})(?:$|[^a-z0-9])"));
 static SEASON_DIR: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)^(?:(?:season|series)[ ._-]*(\d{1,2})|s(\d{1,2})|(specials))$"));
+/// Also with something after the number: `Season 1 2008 (Episodes 1 - 13)`.
+static SEASON_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)^(?:(?:season|series)[ ._-]*\d{1,2}|s\d{1,2}|specials)(?:$|[^a-z0-9])")
+});
+/// `@Uploader` at the start of a name.
+static UPLOADER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[\s._-]*@[a-zA-Z0-9]+[\s._-]+"));
 static EPISODE_WORD: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)^(?:episode|ep|e)[ ._-]*(\d{1,3})(?:$|[^a-z0-9])"));
 static LEADING_NUMBER: LazyLock<Regex> =
@@ -117,6 +123,11 @@ fn find_marker(stem: &str) -> Option<(usize, u32, u32)> {
     Some((start, captures[1].parse().ok()?, captures[2].parse().ok()?))
 }
 
+/// Holds one season and says nothing about which show it is.
+pub fn is_season_folder(name: &str) -> bool {
+    SEASON_FOLDER.is_match(name.trim())
+}
+
 fn season_of(folder: &str) -> Option<u32> {
     let captures = SEASON_DIR.captures(folder.trim())?;
     match captures.get(1).or_else(|| captures.get(2)) {
@@ -146,6 +157,10 @@ fn episode_of(before: &str, folders: &[&str], season: u32, episode: u32) -> Pars
 /// Splits a raw name into a clean title and the release year, if there is one.
 fn split_title(raw: &str) -> (String, Option<u16>) {
     let text = strip_groups(raw);
+    let text = match UPLOADER.find(&text) {
+        Some(tag) if !clean(&text[tag.end()..]).is_empty() => text[tag.end()..].to_string(),
+        _ => text,
+    };
 
     let tag_start = TAG
         .captures_iter(&text)
@@ -299,6 +314,12 @@ mod tests {
     fn more_episode_forms() {
         check(&[
             ("show.s1e1.mkv", episode("Show", 1, 1)),
+            (
+                "@Uploader_My_Show_S05E09_720p.mkv",
+                episode("My Show", 5, 9),
+            ),
+            ("@Uploader My Show S04E01.mkv", episode("My Show", 4, 1)),
+            ("[@Uploader] My Show S04E02.mkv", episode("My Show", 4, 2)),
             ("Show.S01.E03.mkv", episode("Show", 1, 3)),
             ("Show S01 E04.mkv", episode("Show", 1, 4)),
             ("Show.S01E05E06.mkv", episode("Show", 1, 5)),
@@ -324,6 +345,8 @@ mod tests {
                 movie("2001 A Space Odyssey", 1968),
             ),
             ("1917.2019.mkv", movie("1917", 2019)),
+            ("@Uploader.Heat.1995.mkv", movie("Heat", 1995)),
+            ("@Home.mkv", movie("@Home", None)),
             ("2012.mkv", movie("2012", None)),
             ("Spider-Man.mkv", movie("Spider-Man", None)),
             ("some_home_video.mov", movie("Some Home Video", None)),

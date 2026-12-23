@@ -4,11 +4,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{Connection, Transaction};
 use walkdir::{DirEntry, WalkDir};
 
-use super::group::{group, TitleGroup};
+use super::assign::{assign, Entry, KnownFile};
+use super::group::group;
 use super::parse;
+use crate::db::join::join_same_shows;
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug)]
@@ -25,6 +27,8 @@ pub struct Walk {
     pub files: Vec<FoundFile>,
     /// Places we could not read. Files below them are not marked missing.
     pub unreadable: Vec<PathBuf>,
+    /// The folder that holds the media folder.
+    parent: PathBuf,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -32,12 +36,18 @@ pub struct ScanSummary {
     pub added: usize,
     pub updated: usize,
     pub missing: usize,
+    /// Unchanged files or shows that now belong to another title.
+    pub regrouped: usize,
 }
 
 impl ScanSummary {
     pub fn changed(&self) -> bool {
-        self.added + self.updated + self.missing > 0
+        self.added + self.updated + self.missing + self.regrouped > 0
     }
+}
+
+fn parse_path(parent: &Path, path: &Path) -> PathBuf {
+    path.strip_prefix(parent).unwrap_or(path).to_path_buf()
 }
 
 /// Fails if the folder itself cannot be read (say, an unplugged drive), so that
@@ -45,7 +55,10 @@ impl ScanSummary {
 pub fn walk(root: &Path, mut on_found: impl FnMut(usize)) -> AppResult<Walk> {
     std::fs::read_dir(root).map_err(|_| AppError::FolderUnavailable)?;
     let parent = root.parent().unwrap_or(root);
-    let mut result = Walk::default();
+    let mut result = Walk {
+        parent: parent.to_path_buf(),
+        ..Walk::default()
+    };
 
     let visible = |entry: &DirEntry| {
         entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
@@ -76,11 +89,7 @@ pub fn walk(root: &Path, mut on_found: impl FnMut(usize)) -> AppResult<Walk> {
         }
         result.files.push(FoundFile {
             path: path.to_string(),
-            parse_path: entry
-                .path()
-                .strip_prefix(parent)
-                .unwrap_or(entry.path())
-                .to_path_buf(),
+            parse_path: parse_path(parent, entry.path()),
             size: i64::try_from(meta.len()).unwrap_or(i64::MAX),
             mtime: meta
                 .modified()
@@ -95,105 +104,93 @@ pub fn walk(root: &Path, mut on_found: impl FnMut(usize)) -> AppResult<Walk> {
     Ok(result)
 }
 
-struct KnownFile {
-    id: i64,
-    size: i64,
-    mtime: i64,
-    missing: bool,
-}
-
-/// Diffs what is on disk against the database by path, size and mtime.
+/// Compares what is on disk with the database by path, size and mtime.
+///
+/// Every file is grouped again each time, not only the changed ones: which show
+/// an episode belongs to can depend on the files around it. This is also how a
+/// library from an older version is corrected.
 pub fn apply(conn: &mut Connection, walk: Walk, now: i64) -> AppResult<ScanSummary> {
     let tx = conn.transaction()?;
     let mut known = known_files(&tx)?;
     let mut summary = ScanSummary::default();
-    let mut to_write = Vec::new();
+    let mut entries = Vec::new();
 
     for file in walk.files {
-        match known.remove(&file.path) {
-            Some(old) if !old.missing && old.size == file.size && old.mtime == file.mtime => {}
-            old => {
-                if old.is_some() {
-                    summary.updated += 1;
-                } else {
-                    summary.added += 1;
-                }
-                if let Some(media) = parse::parse(&file.parse_path) {
-                    to_write.push((media, file));
-                }
-            }
+        let old = known.remove(&file.path);
+        let changed = !old
+            .as_ref()
+            .is_some_and(|old| !old.missing && old.size == file.size && old.mtime == file.mtime);
+        if changed && old.is_some() {
+            summary.updated += 1;
+        } else if changed {
+            summary.added += 1;
         }
-    }
-
-    for title in group(to_write) {
-        write_title(&tx, &title, now)?;
+        entries.push(Entry {
+            file,
+            known: old,
+            changed,
+        });
     }
 
     for (path, old) in known {
+        if old.missing {
+            continue;
+        }
         let hidden_by_error = walk
             .unreadable
             .iter()
             .any(|dir| Path::new(&path).starts_with(dir));
-        if !old.missing && !hidden_by_error {
+        if hidden_by_error {
+            // Still a clue for the files around it.
+            entries.push(Entry {
+                file: FoundFile {
+                    parse_path: parse_path(&walk.parent, Path::new(&path)),
+                    size: old.size,
+                    mtime: old.mtime,
+                    path,
+                },
+                known: Some(old),
+                changed: false,
+            });
+        } else {
             tx.execute("UPDATE files SET missing = 1 WHERE id = ?1", [old.id])?;
             summary.missing += 1;
         }
     }
 
+    entries.sort_by(|a, b| a.file.path.cmp(&b.file.path));
+    let groups = group(entries.into_iter().filter_map(|entry| {
+        let media = parse::parse(&entry.file.parse_path)?;
+        Some((media, entry.file.parse_path.clone(), entry))
+    }));
+    summary.regrouped = assign(&tx, &groups, now)?;
     tx.execute(
         "DELETE FROM titles WHERE id NOT IN (SELECT title_id FROM files)",
         [],
     )?;
+    summary.regrouped += join_same_shows(&tx)?;
     tx.commit()?;
     Ok(summary)
 }
 
 fn known_files(tx: &Transaction<'_>) -> AppResult<HashMap<String, KnownFile>> {
-    let mut statement = tx.prepare("SELECT path, id, size, mtime, missing FROM files")?;
+    let mut statement =
+        tx.prepare("SELECT path, id, title_id, season, episode, size, mtime, missing FROM files")?;
     let rows = statement.query_map([], |row| {
         Ok((
             row.get(0)?,
             KnownFile {
                 id: row.get(1)?,
-                size: row.get(2)?,
-                mtime: row.get(3)?,
-                missing: row.get(4)?,
+                title_id: row.get(2)?,
+                season: row.get(3)?,
+                episode: row.get(4)?,
+                size: row.get(5)?,
+                mtime: row.get(6)?,
+                missing: row.get(7)?,
             },
         ))
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
-}
-
-fn write_title(tx: &Transaction<'_>, title: &TitleGroup<FoundFile>, now: i64) -> AppResult<()> {
-    let title_id: i64 = tx.query_row(
-        "INSERT INTO titles (kind, name_key, guessed_title, guessed_year)
-         VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (kind, name_key)
-         DO UPDATE SET guessed_year = COALESCE(titles.guessed_year, excluded.guessed_year)
-         RETURNING id",
-        params![title.kind.as_str(), title.name_key, title.title, title.year],
-        |row| row.get(0),
-    )?;
-    for (identity, file) in &title.files {
-        tx.execute(
-            "INSERT INTO files (path, title_id, season, episode, size, mtime, added_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (path) DO UPDATE SET
-               title_id = excluded.title_id, season = excluded.season,
-               episode = excluded.episode, size = excluded.size,
-               mtime = excluded.mtime, missing = 0",
-            params![
-                file.path,
-                title_id,
-                identity.season,
-                identity.episode,
-                file.size,
-                file.mtime,
-                now
-            ],
-        )?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

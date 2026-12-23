@@ -1,8 +1,10 @@
 //! Groups parsed files into movies and shows. Pure, no I/O.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use super::parse::ParsedMedia;
+use super::shows::find_shows;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TitleKind {
@@ -85,27 +87,54 @@ pub fn identify(media: &ParsedMedia) -> Identity {
     }
 }
 
-/// Files with the same kind and name key become one title, whatever folder
-/// they are in. The first file seen decides the display title.
-pub fn group<T>(items: impl IntoIterator<Item = (ParsedMedia, T)>) -> Vec<TitleGroup<T>> {
-    let mut groups: BTreeMap<(TitleKind, String), TitleGroup<T>> = BTreeMap::new();
-    for (media, payload) in items {
+/// Movies with the same name and year become one title, whatever folder they
+/// are in. For shows see `shows.rs`. The first file seen decides how a name is
+/// written.
+///
+/// The path is the one the file was parsed from.
+pub fn group<T>(items: impl IntoIterator<Item = (ParsedMedia, PathBuf, T)>) -> Vec<TitleGroup<T>> {
+    let mut movies: BTreeMap<String, TitleGroup<T>> = BTreeMap::new();
+    let mut episodes = Vec::new();
+    let mut payloads = Vec::new();
+    for (media, path, payload) in items {
         let identity = identify(&media);
-        let entry = groups
-            .entry((identity.kind, identity.name_key.clone()))
+        if identity.kind == TitleKind::Show {
+            episodes.push((identity, path));
+            payloads.push(Some(payload));
+            continue;
+        }
+        movies
+            .entry(identity.name_key.clone())
             .or_insert_with(|| TitleGroup {
                 kind: identity.kind,
                 name_key: identity.name_key.clone(),
                 title: identity.title.clone(),
                 year: identity.year,
                 files: Vec::new(),
-            });
-        entry.year = entry.year.or(identity.year);
-        entry.files.push((identity, payload));
+            })
+            .files
+            .push((identity, payload));
     }
-    let mut result: Vec<_> = groups.into_values().collect();
-    for title in &mut result {
-        title.files.sort_by_key(|(id, _)| (id.season, id.episode));
+
+    let borrowed: Vec<_> = episodes
+        .iter()
+        .map(|(identity, path)| (identity.clone(), path.as_path()))
+        .collect();
+    let mut result: Vec<_> = movies.into_values().collect();
+    for show in find_shows(&borrowed) {
+        let mut files: Vec<_> = show
+            .items
+            .iter()
+            .filter_map(|&item| Some((episodes[item].0.clone(), payloads[item].take()?)))
+            .collect();
+        files.sort_by_key(|(id, _)| (id.season, id.episode));
+        result.push(TitleGroup {
+            kind: TitleKind::Show,
+            name_key: show.name_key,
+            title: show.title,
+            year: show.year,
+            files,
+        });
     }
     result
 }
@@ -121,7 +150,7 @@ mod tests {
         group(
             paths
                 .iter()
-                .filter_map(|p| parse(Path::new(p)).map(|media| (media, *p))),
+                .filter_map(|p| parse(Path::new(p)).map(|media| (media, PathBuf::from(p), *p))),
         )
     }
 
@@ -135,6 +164,85 @@ mod tests {
         assert_eq!(titles.len(), 1);
         assert_eq!(titles[0].title, "Breaking Bad");
         assert_eq!(titles[0].files.len(), 3);
+    }
+
+    /// Each show as its key and its number of files.
+    fn shows(paths: &[&'static str]) -> Vec<(String, usize)> {
+        grouped(paths)
+            .into_iter()
+            .map(|title| (title.name_key, title.files.len()))
+            .collect()
+    }
+
+    fn found(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
+        expected.iter().map(|(k, n)| (k.to_string(), *n)).collect()
+    }
+
+    #[test]
+    fn an_uploader_tag_does_not_split_a_show() {
+        let paths = [
+            "TV/My Show/Season 03/My.Show.S03E01.mkv",
+            "TV/My Show/Season 04/@Uploader My Show S04E01.mkv",
+        ];
+        assert_eq!(shows(&paths), found(&[("my show", 2)]));
+    }
+
+    #[test]
+    fn seasons_side_by_side_are_one_show() {
+        let paths = [
+            "TV/My Show/Season 01/My Show Classic S01E01.mkv",
+            "TV/My Show/Season 02 (Episodes 14 - 26)/My.Show.S02E01.mkv",
+            "TV/My Show/Season 02 (Episodes 14 - 26)/My.Show.S02E02.mkv",
+        ];
+        assert_eq!(shows(&paths), found(&[("my show", 3)]));
+    }
+
+    #[test]
+    fn different_shows_in_one_folder_stay_apart() {
+        let paths = [
+            "TV/My Show S01E01.mkv",
+            "TV/My Show Omega S02E01.mkv",
+            "TV/Season 1/Other S01E01.mkv",
+            "TV/Season 2/Another S02E01.mkv",
+        ];
+        assert_eq!(shows(&paths).len(), 4);
+    }
+
+    #[test]
+    fn a_reboot_is_not_the_original() {
+        let paths = [
+            "TV/My Show/Classic/Season 01/My Show Classic S01E01.mkv",
+            "TV/My Show/Classic/Season 02/My.Show.S02E01.mkv",
+            "TV/My Show/Classic/Season 02/My.Show.S02E02.mkv",
+            "TV/My Show/Reboot/Season 01/My.Show.Reboot.S01E01.mkv",
+            "TV/My Show/Reboot/Season 02/My.Show.2016.S02E01.mkv",
+            "TV/My Show/Reboot/Season 02/My.Show.2016.S02E02.mkv",
+        ];
+        assert_eq!(
+            shows(&paths),
+            found(&[("my show classic", 3), ("my show 2016", 3)])
+        );
+        // The years alone are enough, even in one folder.
+        let paths = [
+            "TV/My.Show.1978.S01E01.mkv",
+            "TV/My.Show.2003.S01E01.mkv",
+            "TV/My.Show.2003.S01E02.mkv",
+        ];
+        assert_eq!(
+            shows(&paths),
+            found(&[("my show 1978", 1), ("my show 2003", 2)])
+        );
+    }
+
+    #[test]
+    fn a_second_copy_is_not_another_show() {
+        let paths = [
+            "Cartoons/My Show/Season 1/My.Show.S01E01.720p.mkv",
+            "TV/My Show/Season 1/My.Show.S01E01.1080p.mkv",
+            "TV/My Show/Season 1/My.Show.2013.S01E01.mkv",
+            "New/My.Show.2014.S01E01.mkv",
+        ];
+        assert_eq!(shows(&paths), found(&[("my show", 4)]));
     }
 
     #[test]

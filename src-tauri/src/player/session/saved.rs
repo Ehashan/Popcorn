@@ -86,9 +86,11 @@ impl Session {
             .tracks()
             .and_then(|tracks| tracks.audio.into_iter().find(|t| t.id == track_id));
         if let Some(track) = track {
-            let state = lock(&self.features);
-            let db = app.state::<AppState>();
-            let result = choices::record_audio(&db.db(), state.title_id, self.file_id, &track);
+            let _state = lock(&self.features);
+            let state = app.state::<AppState>();
+            let db = state.db();
+            let result = choices::title_of(&db, self.file_id)
+                .and_then(|title| choices::record_audio(&db, title, self.file_id, &track));
             warn_if_failed("remember the audio track", result);
         }
         Ok(())
@@ -127,9 +129,11 @@ impl Session {
     }
 
     fn remember_subtitle(&self, app: &AppHandle, track: Option<&Track>, file: Option<&str>) {
-        let state = lock(&self.features);
-        let db = app.state::<AppState>();
-        let result = choices::record_subtitle(&db.db(), state.title_id, self.file_id, track, file);
+        let _state = lock(&self.features);
+        let state = app.state::<AppState>();
+        let db = state.db();
+        let result = choices::title_of(&db, self.file_id)
+            .and_then(|title| choices::record_subtitle(&db, title, self.file_id, track, file));
         warn_if_failed("remember the subtitles", result);
     }
 
@@ -185,8 +189,10 @@ impl Session {
                 .season
                 .ok_or_else(|| refused("only episodes can be marked"))?;
             let markers = segments::apply_mark(state.markers, mark, position, duration)?;
-            let db = app.state::<AppState>();
-            choices::save_markers(&db.db(), state.title_id, season, &markers)?;
+            let app_state = app.state::<AppState>();
+            let db = app_state.db();
+            let title = choices::title_of(&db, self.file_id)?;
+            choices::save_markers(&db, title, season, &markers)?;
             state.markers = markers;
             state.markers_changed = true;
         }
