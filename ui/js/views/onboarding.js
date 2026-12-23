@@ -2,6 +2,7 @@
 
 import { api, errorMessage, listen } from '../api.js';
 import { button, h, icon } from '../dom.js';
+import { THIS_COMPUTER } from '../platform.js';
 import { state } from '../state.js';
 import { keyField } from '../components/key-field.js';
 import { attempt, toastError } from '../components/toast.js';
@@ -87,7 +88,7 @@ export default {
         h(
           'p',
           {},
-          'TMDB is a free movie database. Your key stays on this Mac. ',
+          `TMDB is a free movie database. Your key stays on ${THIS_COMPUTER}. `,
           h('button', {
             type: 'button',
             class: 'link link-accent',

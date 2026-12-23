@@ -1,4 +1,4 @@
-//! The fallback window's keyboard: macOS key events to mpv key names. Pure.
+//! The fallback window's keyboard: key events to mpv key names. Pure.
 //!
 //! Most keys go to mpv's built-in bindings. A few are handled by us because
 //! mpv's default would quit the core, write files, or needs a window of its own.
@@ -12,34 +12,15 @@ pub enum KeyAction {
     Forward(String),
 }
 
-/// `NSEventModifierFlags`.
+/// Modifier flags, with the values of `NSEventModifierFlags`.
 pub const SHIFT: usize = 1 << 17;
 pub const CONTROL: usize = 1 << 18;
 pub const OPTION: usize = 1 << 19;
 pub const COMMAND: usize = 1 << 20;
 
-fn special_name(key_code: u16) -> Option<&'static str> {
-    Some(match key_code {
-        36 => "ENTER",
-        48 => "TAB",
-        49 => "SPACE",
-        51 => "BS",
-        53 => "ESC",
-        115 => "HOME",
-        116 => "PGUP",
-        117 => "DEL",
-        119 => "END",
-        121 => "PGDWN",
-        123 => "LEFT",
-        124 => "RIGHT",
-        125 => "DOWN",
-        126 => "UP",
-        _ => return None,
-    })
-}
-
-/// `characters` is `charactersIgnoringModifiers`, which still reflects Shift.
-pub fn key_action(key_code: u16, characters: &str, modifiers: usize) -> KeyAction {
+/// `special` is the name from `platform::keys`, if the key has one.
+/// `characters` ignores every modifier but Shift.
+pub fn key_action(special: Option<&str>, characters: &str, modifiers: usize) -> KeyAction {
     let held = |flag: usize| modifiers & flag != 0;
     if held(COMMAND) {
         return if characters.eq_ignore_ascii_case("w") {
@@ -52,7 +33,6 @@ pub fn key_action(key_code: u16, characters: &str, modifiers: usize) -> KeyActio
     if held(CONTROL) {
         return KeyAction::Ignore;
     }
-    let special = special_name(key_code);
     let name = match special {
         Some(name) => name.to_owned(),
         None => match characters.chars().next() {
@@ -94,21 +74,24 @@ mod tests {
 
     #[test]
     fn special_and_printable_keys() {
-        assert_eq!(key_action(49, " ", 0), forward("SPACE"));
-        assert_eq!(key_action(123, "\u{f702}", SHIFT), forward("Shift+LEFT"));
-        assert_eq!(key_action(46, "m", 0), forward("m"));
-        assert_eq!(key_action(20, "#", SHIFT), forward("SHARP"));
-        assert_eq!(key_action(122, "\u{f704}", 0), KeyAction::Ignore);
+        assert_eq!(key_action(Some("SPACE"), " ", 0), forward("SPACE"));
+        assert_eq!(
+            key_action(Some("LEFT"), "\u{f702}", SHIFT),
+            forward("Shift+LEFT")
+        );
+        assert_eq!(key_action(None, "m", 0), forward("m"));
+        assert_eq!(key_action(None, "#", SHIFT), forward("SHARP"));
+        assert_eq!(key_action(None, "\u{f704}", 0), KeyAction::Ignore);
     }
 
     #[test]
     fn dangerous_defaults_are_intercepted() {
-        assert_eq!(key_action(53, "\u{1b}", 0), KeyAction::Close);
-        assert_eq!(key_action(12, "q", 0), KeyAction::Close);
-        assert_eq!(key_action(12, "Q", SHIFT), KeyAction::Close);
-        assert_eq!(key_action(1, "s", 0), KeyAction::Ignore);
-        assert_eq!(key_action(1, "s", CONTROL), KeyAction::Ignore);
-        assert_eq!(key_action(13, "w", COMMAND), KeyAction::Close);
-        assert_eq!(key_action(3, "f", 0), KeyAction::ToggleFullscreen);
+        assert_eq!(key_action(Some("ESC"), "\u{1b}", 0), KeyAction::Close);
+        assert_eq!(key_action(None, "q", 0), KeyAction::Close);
+        assert_eq!(key_action(None, "Q", SHIFT), KeyAction::Close);
+        assert_eq!(key_action(None, "s", 0), KeyAction::Ignore);
+        assert_eq!(key_action(None, "s", CONTROL), KeyAction::Ignore);
+        assert_eq!(key_action(None, "w", COMMAND), KeyAction::Close);
+        assert_eq!(key_action(None, "f", 0), KeyAction::ToggleFullscreen);
     }
 }

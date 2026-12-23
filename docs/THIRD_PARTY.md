@@ -17,7 +17,7 @@ projects listed below. Thank you to everyone who maintains them.
 
 | What | Where it ends up | License notices |
 |---|---|---|
-| libmpv and the libraries linked into it | `Popcorn.app/Contents/Frameworks/libmpv.2.dylib` | `Popcorn.app/Contents/Resources/licenses/` |
+| libmpv and the libraries linked into it | `Popcorn.app/Contents/Frameworks/libmpv.2.dylib` | `Popcorn.app/Contents/Resources/licenses/`; on Windows, `libmpv-2.dll` and `licenses\` beside the program |
 | Rust crates | Compiled into the `Popcorn` executable | Exact versions in [`src-tauri/Cargo.lock`](../src-tauri/Cargo.lock) |
 | Build-time tools | Not shipped | Listed below |
 
@@ -28,7 +28,7 @@ licenses (BSD, ISC, MIT, FTL).
 ## Video playback (libmpv)
 
 Popcorn ships one shared library, `libmpv.2.dylib`.
-[`scripts/build-libmpv.sh`](../scripts/build-libmpv.sh) builds it from the source archives below
+[`packaging/macos/build-libmpv.sh`](../packaging/macos/build-libmpv.sh) builds it from the source archives below
 and links every component statically into it. Each download is pinned to an exact version and
 verified against a SHA-256 checksum stored in the script.
 
@@ -112,8 +112,8 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 This repository at a release tag, together with the pinned source archives linked above, is the
 complete corresponding source for that release's binaries. The exact versions, checksums,
 configure options and build steps are in
-[`scripts/build-libmpv.sh`](../scripts/build-libmpv.sh), and the app is packaged by
-[`scripts/package.sh`](../scripts/package.sh).
+[`packaging/macos/build-libmpv.sh`](../packaging/macos/build-libmpv.sh), and the app is packaged by
+[`packaging/macos/package.sh`](../packaging/macos/package.sh).
 
 If a source link stops working, or you cannot get the source for a release, please
 [open an issue](https://github.com/dizzpy/Popcorn/issues).

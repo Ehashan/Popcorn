@@ -15,11 +15,15 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::gl::Renderer;
+use super::file_state::{Setup, SyncKind};
 use super::mpv::{Event, EventReader, Mpv};
-use super::{model, Player};
+use super::prefs::{SubBackground, SubColor, SubtitleStyle};
+use super::segments::{self, Markers, Span};
+use super::track_choice::{self, SavedChoice, SubMode, SubPick};
+use super::{model, style, Player};
+use crate::platform::Renderer;
 
-#[link(name = "OpenGL", kind = "framework")]
+#[link(name = "OpenGL", kind = "framework")] // platform-ok
 extern "C" {
     fn CGLSetCurrentContext(context: *mut c_void) -> c_int;
     fn glGenFramebuffers(count: c_int, names: *mut u32);
@@ -275,4 +279,193 @@ fn wait_for_failure(reader: &mut EventReader) -> Event {
         }
     }
     panic!("no failure was reported");
+}
+
+fn core_with(options: &[(&str, &str)]) -> (Arc<Mpv>, Arc<Renderer>, EventReader) {
+    let mut all = vec![("ao", "null")];
+    all.extend_from_slice(options);
+    let mpv = Mpv::new(&all).unwrap();
+    let renderer = Renderer::new(Arc::clone(&mpv)).unwrap();
+    let reader = mpv.event_reader().unwrap();
+    (mpv, renderer, reader)
+}
+
+/// What the saved choices rely on: mpv honors `alang`, `slang` and `sid=no`,
+/// and its own selection is already visible when the file reports as loaded.
+#[test]
+#[ignore = "needs libmpv and POPCORN_TEST_MEDIA"]
+fn engine_applies_track_choices() {
+    let media = PathBuf::from(std::env::var("POPCORN_TEST_MEDIA").expect("POPCORN_TEST_MEDIA"));
+    let path = media.to_str().unwrap();
+
+    let mut setup = Setup::default();
+    setup.choice.audio_lang = Some("ja".into());
+    setup.choice.sub_mode = Some(SubMode::Track);
+    setup.choice.sub_lang = Some("ja".into());
+    let owned = setup.track_options();
+    let options: Vec<(&str, &str)> = owned.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let (mpv, renderer, mut reader) = core_with(&options);
+    mpv.load(path, None).unwrap();
+    wait_for(&mut reader, "the file", |e| *e == Event::FileLoaded);
+    let found = tracks(&mpv);
+    println!("with alang/slang: {found:?}");
+    let jpn = |list: &[model::Track]| {
+        list.iter()
+            .find(|t| t.selected)
+            .and_then(|t| t.lang.clone())
+    };
+    assert_eq!(jpn(&found.audio).as_deref(), Some("jpn"));
+    // So the audio never has to be switched once it plays.
+    assert_eq!(
+        track_choice::pick_audio(&found.audio, &setup.choice, None, &setup.prefs),
+        None
+    );
+    // mpv prefers the file beside the video over `slang`, which is why the
+    // saved choice is applied once more when the file has loaded.
+    match track_choice::pick_subtitle(&found.subtitles, &setup.choice, None, &setup.prefs) {
+        SubPick::Keep => {}
+        SubPick::Track(id) => mpv.set_subtitle(Some(id)).unwrap(),
+        SubPick::Off => panic!("subtitles were wanted"),
+    }
+    eventually("japanese subtitles", || {
+        jpn(&tracks(&mpv).subtitles).as_deref() == Some("jpn")
+    });
+
+    // A different choice switches.
+    let english = SavedChoice {
+        audio_lang: Some("en".into()),
+        sub_mode: Some(SubMode::Off),
+        ..Default::default()
+    };
+    let id = track_choice::pick_audio(&found.audio, &english, None, &setup.prefs).unwrap();
+    mpv.set_audio(id).unwrap();
+    assert_eq!(
+        track_choice::pick_subtitle(&found.subtitles, &english, None, &setup.prefs),
+        SubPick::Off
+    );
+    mpv.set_subtitle(None).unwrap();
+    eventually("english audio, no subtitles", || {
+        let now = tracks(&mpv);
+        jpn(&now.audio).as_deref() == Some("eng") && selected(&now.subtitles).is_none()
+    });
+
+    // Loading the sidecar mpv already found must not add it twice, and its
+    // path is what gets remembered.
+    let count = tracks(&mpv).subtitles.len();
+    let sidecar = media.with_extension("srt");
+    mpv.command(&["sub-add", sidecar.to_str().unwrap(), "cached"])
+        .unwrap();
+    eventually("the sidecar", || {
+        selected(&tracks(&mpv).subtitles).is_some()
+    });
+    let after = tracks(&mpv);
+    assert_eq!(after.subtitles.len(), count, "loaded twice");
+    let id = selected(&after.subtitles).unwrap();
+    let file = model::subtitle_file(&mpv.get_string("track-list").unwrap(), id);
+    println!("loaded from {file:?}");
+    assert!(file.is_some_and(|f| f.ends_with("clip.srt")));
+    drop(reader);
+    renderer.shutdown();
+
+    let off = Setup {
+        choice: english,
+        ..Default::default()
+    };
+    let owned = off.track_options();
+    let options: Vec<(&str, &str)> = owned.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let (mpv, renderer, mut reader) = core_with(&options);
+    mpv.load(path, None).unwrap();
+    wait_for(&mut reader, "the file", |e| *e == Event::FileLoaded);
+    assert_eq!(selected(&tracks(&mpv).subtitles), None);
+    drop(reader);
+    renderer.shutdown();
+}
+
+/// Chapters, sync and every subtitle style on the real engine. The file needs
+/// the chapters Cold Open, Intro (10 to 35 s), Part 1 and End Credits (120 s).
+#[test]
+#[ignore = "needs libmpv and POPCORN_TEST_CHAPTERS"]
+fn engine_reads_chapters_and_takes_delays_and_styles() {
+    let path = std::env::var("POPCORN_TEST_CHAPTERS").expect("POPCORN_TEST_CHAPTERS");
+    let (mpv, renderer, mut reader) = core_with(&[]);
+    let framebuffer = offscreen_framebuffer(&renderer);
+    mpv.load(&path, Some(12.0)).unwrap();
+    wait_for(&mut reader, "playback", |e| *e == Event::PlaybackRestart);
+
+    let duration = mpv.get_f64("duration");
+    let json = mpv.get_string("chapter-list").unwrap();
+    let chapters = model::parse_chapters(&json, duration).unwrap();
+    println!("chapters: {chapters:?}");
+    assert_eq!(chapters.len(), 4);
+    let found = segments::detect(&chapters, &Markers::default(), duration);
+    println!("segments: {found:?}");
+    assert_eq!(
+        found.intro,
+        Some(Span {
+            start: 10.0,
+            end: 35.0
+        })
+    );
+    assert!((found.credits.unwrap().start - 120.0).abs() < 0.1);
+    assert!(!found.scene_after);
+
+    for (kind, seconds) in [(SyncKind::Sub, 1.5), (SyncKind::Audio, -0.4)] {
+        mpv.set(kind.property(), &seconds.to_string()).unwrap();
+        let read = mpv.get_f64(kind.property()).unwrap();
+        assert!((read - seconds).abs() < 1e-6, "{read}");
+    }
+
+    let colors = [
+        SubColor::White,
+        SubColor::Yellow,
+        SubColor::Cyan,
+        SubColor::Green,
+    ];
+    let backgrounds = [
+        SubBackground::Box,
+        SubBackground::Shadow,
+        SubBackground::None,
+    ];
+    // What mpv does before anything is set is what the default style must do.
+    let defaults: Vec<_> = style::properties(&SubtitleStyle::default())
+        .iter()
+        .map(|(name, _)| mpv.get_string(name).unwrap())
+        .collect();
+    for (color, restyle_ass) in colors.into_iter().zip([true, false, true, false]) {
+        for background in backgrounds {
+            let wanted = SubtitleStyle {
+                size: 150,
+                color,
+                background,
+                position: 80,
+                restyle_ass,
+            };
+            for (name, value) in style::properties(&wanted) {
+                mpv.set(name, &value)
+                    .unwrap_or_else(|e| panic!("{name}={value}: {e}"));
+            }
+            lit_pixels(&renderer, framebuffer);
+        }
+    }
+    style::apply(&mpv, &SubtitleStyle::default());
+    for ((name, _), before) in style::properties(&SubtitleStyle::default())
+        .iter()
+        .zip(defaults)
+    {
+        let after = mpv.get_string(name).unwrap();
+        println!("{name}: {before} -> {after}");
+        assert_eq!(after, before, "the default style changes {name}");
+    }
+
+    mpv.set_subtitle_lift(0.25).unwrap();
+    eventually("the lift", || {
+        mpv.get_string("sub-margin-y-offset").as_deref() == Some("180")
+    });
+    mpv.set_subtitle_lift(0.0).unwrap();
+    eventually("the lift to go", || {
+        mpv.get_string("sub-margin-y-offset").as_deref() == Some("0")
+    });
+    assert_eq!(renderer.errors(), 0);
+    drop(reader);
+    renderer.shutdown();
 }

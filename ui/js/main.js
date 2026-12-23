@@ -2,6 +2,14 @@
 
 import { api, errorMessage, listen } from './api.js';
 import { button, h, icon } from './dom.js';
+import {
+  APP_CONTROLS_FULLSCREEN,
+  IS_MAC,
+  isBackShortcut,
+  isFullscreenShortcut,
+  MOD_KEY,
+  OS_CLASS,
+} from './platform.js';
 import { state } from './state.js';
 import { currentTheme, syncWindowTheme, THEME_CHANGED, toggleTheme } from './theme.js';
 import { moveFocus } from './components/keyboard-nav.js';
@@ -301,7 +309,19 @@ function stepHero(event) {
   return true;
 }
 
+/** Escape: out of full screen first, then back. */
+async function leaveFullscreenOrGoBack() {
+  const wasFullscreen = APP_CONTROLS_FULLSCREEN && (await api.playerExitFullscreen());
+  if (!wasFullscreen) back();
+}
+
 function onKeyDown(event) {
+  // Works everywhere, even over a dialog.
+  if (isFullscreenShortcut(event)) {
+    event.preventDefault();
+    if (!event.repeat) api.playerToggleFullscreen().catch(toastError);
+    return;
+  }
   if (playerActive()) {
     playerKey(event);
     return;
@@ -309,7 +329,7 @@ function onKeyDown(event) {
   // An open dialog handles its own keys.
   if (event.defaultPrevented || document.querySelector('dialog[open]')) return;
   const onboardingScreen = current()?.name === 'onboarding';
-  if (event.metaKey && event.key === '[') {
+  if (isBackShortcut(event)) {
     event.preventDefault();
     back();
   } else if (
@@ -319,11 +339,27 @@ function onKeyDown(event) {
   ) {
     event.preventDefault();
     focusSearch();
+  } else if (!IS_MAC && event.ctrlKey && !event.altKey && !event.metaKey) {
+    const k = event.key.toLowerCase();
+    if (event.shiftKey && k === 'l') {
+      event.preventDefault();
+      toggleTheme();
+    } else if (!event.shiftKey && !onboardingScreen) {
+      const route = { 1: 'home', 2: 'movies', 3: 'shows', ',': 'settings' }[k];
+      if (route) {
+        event.preventDefault();
+        navigate(route);
+      } else if (k === 'r') {
+        event.preventDefault();
+        onMenuCommand('rescan');
+      }
+    }
+    return;
   } else if (event.metaKey || event.ctrlKey || event.altKey) {
     return;
   } else if (event.key === 'Escape') {
     event.preventDefault();
-    if (!event.repeat) back();
+    if (!event.repeat) leaveFullscreenOrGoBack().catch(toastError);
   } else if (!event.target.matches('input, select') && !stepHero(event)) {
     moveFocus(event);
   }
@@ -334,7 +370,7 @@ function onKeyUp(event) {
   if (playerActive() && event.key === ' ') event.preventDefault();
 }
 
-/** Items of the native menu bar (see src-tauri/src/menu.rs). */
+/** Items of the native menu bar (see src-tauri/src/platform/macos/menu.rs). */
 function onMenuCommand(id) {
   if (id === 'theme') {
     toggleTheme();
@@ -377,6 +413,7 @@ function initChrome() {
     control.addEventListener('click', () => navigate(control.dataset.route));
   }
   document.getElementById('search-box').prepend(icon('search'));
+  if (!IS_MAC) document.querySelector('#search-box kbd').textContent = `${MOD_KEY} K`;
   searchInput.addEventListener('input', onSearchInput);
   searchInput.addEventListener('keydown', onSearchKey);
   app.addEventListener('scroll', onScroll, { passive: true });
@@ -392,7 +429,7 @@ async function boot() {
     );
     return;
   }
-  document.documentElement.classList.add('tauri');
+  document.documentElement.classList.add('tauri', OS_CLASS);
   syncWindowTheme();
   try {
     const onScan = scanStatus();

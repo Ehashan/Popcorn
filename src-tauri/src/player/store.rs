@@ -74,6 +74,38 @@ mod tests {
     }
 
     #[test]
+    fn leaving_during_the_credits_finishes_the_episode() {
+        let conn = library();
+        conn.execute_batch(
+            "INSERT INTO files (id, path, title_id, size, mtime, added_at)
+               VALUES (11, '/m/two.mkv', 1, 5, 0, 1);",
+        )
+        .unwrap();
+        // 85 %: not watched by position alone.
+        save(&conn, &at(850.0), 1).unwrap();
+        assert!(!progress::get(&conn, 10).unwrap().watched);
+        finish(&conn, 10, Some(1000.0), 2).unwrap();
+        let stored = progress::get(&conn, 10).unwrap();
+        assert!(stored.watched);
+        assert_eq!(
+            progress::resume_position(stored.position, stored.duration),
+            None
+        );
+        // A late periodic save of the next file leaves it alone.
+        save(
+            &conn,
+            &Save {
+                file_id: 11,
+                position: 5.0,
+                duration: Some(900.0),
+            },
+            3,
+        )
+        .unwrap();
+        assert!(progress::get(&conn, 10).unwrap().watched);
+    }
+
+    #[test]
     fn stores_the_video_size() {
         let conn = library();
         set_dimensions(&conn, 10, 1920, 800).unwrap();

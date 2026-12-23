@@ -3,9 +3,13 @@
 //! There is no link-time dependency on libmpv, so the app builds without it.
 //! Types and constants follow `mpv/client.h`, `render.h` and `render_gl.h`.
 
+// The render API is only used by systems that draw the video themselves.
+#![allow(dead_code)]
+
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::path::PathBuf;
 use std::sync::OnceLock;
+
+use crate::platform::engine;
 
 /// `mpv_handle`, only ever used behind a pointer.
 #[repr(C)]
@@ -109,7 +113,7 @@ macro_rules! api {
             unsafe fn resolve(library: *mut c_void) -> Result<Self, String> {
                 Ok(Self {
                     $($name: {
-                        let symbol = symbol(library, concat!(stringify!($name), "\0"))?;
+                        let symbol = symbol(library, stringify!($name))?;
                         // SAFETY: the symbol is non-null and the signature
                         // above is the one declared in the libmpv headers.
                         std::mem::transmute::<
@@ -145,89 +149,23 @@ api! {
     mpv_render_context_free: fn(*mut RenderHandle);
 }
 
-extern "C" {
-    fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
-    pub fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlerror() -> *const c_char;
-    fn setlocale(category: c_int, locale: *const c_char) -> *const c_char;
-}
-
-pub const RTLD_NOW: c_int = 0x2;
-pub const RTLD_LOCAL: c_int = 0x4;
-/// macOS value of `LC_NUMERIC`.
-const LC_NUMERIC: c_int = 4;
-
-const LIBRARY_NAME: &str = "libmpv.2.dylib";
-
-/// Opens a dynamic library, which then stays loaded for the life of the app.
-pub fn open_library(path: &CStr) -> Result<*mut c_void, String> {
-    // SAFETY: the path is NUL-terminated. Loading runs the library's
-    // initializers, so callers only pass trusted paths.
-    let library = unsafe { dlopen(path.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
-    if !library.is_null() {
-        return Ok(library);
-    }
-    // SAFETY: dlerror returns null or a NUL-terminated string that stays valid
-    // until the next dl call on this thread; it is copied at once.
-    unsafe {
-        let message = dlerror();
-        Err(if message.is_null() {
-            "unknown loader error".to_owned()
-        } else {
-            CStr::from_ptr(message).to_string_lossy().into_owned()
-        })
-    }
-}
-
 /// # Safety
-/// `library` must be a live dlopen handle and `name` must end in a NUL.
+/// `library` must be a live handle from `engine::open_library`.
 unsafe fn symbol(library: *mut c_void, name: &str) -> Result<*mut c_void, String> {
-    let found = dlsym(library, name.as_ptr().cast());
-    if found.is_null() {
-        Err(format!("libmpv is missing {}", name.trim_end_matches('\0')))
-    } else {
-        Ok(found)
-    }
-}
-
-/// Where libmpv may be loaded from, in order. Release builds only ever look
-/// inside the app bundle (`Contents/MacOS/popcorn` -> `Contents/Frameworks`).
-fn candidates() -> Vec<PathBuf> {
-    let bundled = std::env::current_exe().ok().and_then(|exe| {
-        Some(
-            exe.parent()?
-                .parent()?
-                .join("Frameworks")
-                .join(LIBRARY_NAME),
-        )
-    });
-    #[cfg(not(debug_assertions))]
-    {
-        bundled.into_iter().collect()
-    }
-    #[cfg(debug_assertions)]
-    {
-        std::env::var_os("POPCORN_LIBMPV")
-            .map(PathBuf::from)
-            .into_iter()
-            .chain(bundled)
-            .chain([PathBuf::from("/opt/homebrew/lib").join(LIBRARY_NAME)])
-            .collect()
-    }
+    let missing = || format!("libmpv is missing {name}");
+    let c_name = CString::new(name).map_err(|_| missing())?;
+    engine::symbol(library, &c_name).ok_or_else(missing)
 }
 
 fn load() -> Result<Api, String> {
-    let mut problem = format!("{LIBRARY_NAME} was not found");
-    for path in candidates() {
+    let mut problem = format!("{} was not found", engine::LIBRARY_NAME);
+    for path in engine::candidates() {
         if !path.is_file() {
             continue;
         }
-        let Ok(c_path) = CString::new(path.as_os_str().as_encoded_bytes()) else {
-            continue;
-        };
-        // The candidates are the app bundle or, in debug builds, a copy the
-        // developer chose.
-        match open_library(&c_path) {
+        // The candidates are the installed app's own copy or, in debug builds,
+        // one the developer chose.
+        match engine::open_library(&path) {
             Ok(library) => {
                 // SAFETY: `library` was just opened and is never closed.
                 let api = unsafe { Api::resolve(library) }?;
@@ -251,8 +189,6 @@ pub fn api() -> Result<&'static Api, String> {
         return Ok(api);
     }
     let loaded = load()?;
-    // SAFETY: mpv requires the C numeric locale. The argument is a valid C
-    // string, and "C" is the default every program starts with.
-    unsafe { setlocale(LC_NUMERIC, c"C".as_ptr()) };
+    engine::use_c_numbers();
     Ok(API.get_or_init(|| loaded))
 }

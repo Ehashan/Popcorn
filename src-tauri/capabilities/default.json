@@ -10,6 +10,7 @@
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
     "core:window:allow-set-theme",
+    "core:window:allow-is-fullscreen",
     "core:window:allow-internal-toggle-maximize",
     "allow-app-info",
     "allow-get-settings",
@@ -43,6 +44,11 @@
     "allow-player-add-subtitle",
     "allow-player-toggle-fullscreen",
     "allow-player-exit-fullscreen",
-    "allow-player-set-subtitle-lift"
+    "allow-player-set-subtitle-lift",
+    "allow-player-get-prefs",
+    "allow-player-set-prefs",
+    "allow-player-set-sync",
+    "allow-player-set-marker",
+    "allow-player-thumbnail"
   ]
 }
