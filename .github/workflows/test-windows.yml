@@ -45,8 +45,12 @@ jobs:
           if-no-files-found: error
 
   playback:
-    name: Playback and keys
+    name: Playback and keys (${{ matrix.driver }})
     needs: clips
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [llvmpipe, d3d12]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -70,6 +74,22 @@ jobs:
         run: |
           $setup = Get-ChildItem installers -Recurse -Filter *.exe | Select-Object -First 1
           packaging\windows\test-install.ps1 -Installer $setup.FullName
+      # The machine has no graphics card, and mpv needs OpenGL. Mesa draws with
+      # the processor instead; only this copy of the app sees it.
+      - id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-mesa
+      - name: Software OpenGL
+        run: |
+          $bin = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin"
+          Copy-Item "$bin\opengl32.dll", "$bin\libgallium*.dll" "$env:LOCALAPPDATA\Popcorn"
+          "MESA_BIN=$bin" >> $env:GITHUB_ENV
+          "GALLIUM_DRIVER=${{ matrix.driver }}" >> $env:GITHUB_ENV
+          # mpv refuses drivers that say they are software.
+          "force_gl_renderer=Test" >> $env:GITHUB_ENV
       - name: Full HD screen
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
@@ -78,7 +98,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: windows-test-pictures
+          name: windows-test-pictures-${{ matrix.driver }}
           path: results
           retention-days: 14
 

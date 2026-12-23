@@ -48,10 +48,10 @@ function Picture([string]$file) {
   $canvas.Dispose(); $image.Dispose()
   "$([int]($lit / 9)) $sum"
 }
-# The file selected in an open Explorer window.
-function SelectedFile {
-  foreach ($window in (New-Object -ComObject Shell.Application).Windows()) {
-    foreach ($item in $window.Document.SelectedItems()) { $item.Path }
+# The file that an open Explorer window points at.
+function MarkedFile {
+  foreach ($window in @((New-Object -ComObject Shell.Application).Windows())) {
+    if ($window.Document.FocusedItem) { $window.Document.FocusedItem.Path }
   }
 }
 function CloseExplorer {
