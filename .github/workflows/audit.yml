@@ -1,0 +1,23 @@
+name: Dependency audit
+
+# Known security problems in the Rust crates, weekly and when they change.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  pull_request:
+    paths: ["src-tauri/Cargo.lock", ".github/workflows/audit.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --file src-tauri/Cargo.lock

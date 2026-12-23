@@ -1,0 +1,98 @@
+name: Checks
+
+# The quick checks, on every pull request and every push to a long-lived
+# branch. Nothing here builds an installer.
+on:
+  pull_request:
+  push:
+    branches: [development, "release/**"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rules:
+    name: UI and project rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: JavaScript syntax
+        run: |
+          git ls-files -z 'ui/js/*.js' | while IFS= read -r -d '' file; do
+            node --check "$file"
+          done
+      - name: Code for one system stays in the platform layer
+        if: ${{ !cancelled() }}
+        run: scripts/check-platform.sh
+      - name: Colors stay in tokens.css
+        if: ${{ !cancelled() }}
+        run: scripts/check-colors.sh
+      - name: One version everywhere
+        if: ${{ !cancelled() }}
+        run: scripts/check-version.sh
+      - name: Shell scripts
+        if: ${{ !cancelled() }}
+        run: shellcheck --severity=error scripts/*.sh packaging/*/*.sh
+
+  rust:
+    name: Rust (${{ matrix.name }})
+    strategy:
+      # A failure on one system must not hide the other's result.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Cache dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            src-tauri/target
+          key: rust-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
+      # The Windows config names these files, but only installers need real ones.
+      - name: Stand-ins for libmpv
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p ../build/windows/licenses
+          touch ../build/windows/libmpv-2.dll ../build/windows/licenses/stand-in.txt
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      # Includes upgrading an older library to the current database.
+      - name: Test
+        run: cargo test --locked
+
+  # One result to require before merging, whatever the jobs above are called.
+  passed:
+    name: All checks passed
+    if: always()
+    needs: [rules, rust]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.rules.result }} ${{ needs.rust.result }}" = "success success"
