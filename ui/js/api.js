@@ -12,7 +12,6 @@ export const fileUrl = (path) => (path ? tauri().core.convertFileSrc(path) : nul
 /** The state of the main window. */
 export const appWindow = {
   isFullscreen: () => tauri().window.getCurrentWindow().isFullscreen(),
-  isMaximized: () => tauri().window.getCurrentWindow().isMaximized(),
 };
 
 /** Failed commands reject with a friendly string. */

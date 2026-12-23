@@ -25,6 +25,7 @@ function Press([string]$keys) {
   [System.Windows.Forms.SendKeys]::SendWait($keys)
 }
 function Maximize { [void][Popcorn.Win]::ShowWindow((AppWindow), 3) }
+function IsMaximized { [Popcorn.Win]::IsZoomed((AppWindow)) }
 function Normal { [void][Popcorn.Win]::ShowWindow((AppWindow), 9) }
 function CloseApp { [void](Get-Process popcorn).CloseMainWindow() }
 function AppRuns { [bool](Get-Process popcorn -ErrorAction SilentlyContinue) }

@@ -7,7 +7,9 @@ html.playing, html.playing body { background: transparent; }
    carousel slide does), which would paint over the video. */
 html.playing :is(#app, .header) { visibility: hidden; opacity: 0; }
 
-.player { position: fixed; inset: 0; z-index: 100; background: var(--black); color: var(--white); overflow: hidden; }
+/* `clip`, not `hidden`: a hidden overflow can still be scrolled by script, and
+   moving the focus into a panel that is sliding in would shift everything. */
+.player { position: fixed; inset: 0; z-index: 100; background: var(--black); color: var(--white); overflow: clip; }
 .playing .player { background: transparent; }
 .player.idle { cursor: none; }
 .player-surface { position: absolute; inset: 0; }

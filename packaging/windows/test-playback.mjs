@@ -368,10 +368,24 @@ await check('the episode list and N change episodes', async () => {
     await openTitle('shows', 'Pattern Show');
     await play();
   }
+  // Nothing but the list itself may move while it slides in.
+  await inPage(`(() => {
+    const title = document.querySelector('.p-title');
+    const from = title.getBoundingClientRect().left;
+    window.moved = 0;
+    const until = performance.now() + 1500;
+    (function look() {
+      moved = Math.max(moved, Math.abs(title.getBoundingClientRect().left - from));
+      if (performance.now() < until) requestAnimationFrame(look);
+    })();
+  })()`);
   await press('e');
   await until('the list', `document.querySelectorAll('.ep-panel:not([hidden]) .ep-panel-row').length === 3`);
   await sleep(400);
   await picture('episode-list');
+  await sleep(600);
+  const moved = await inPage('moved');
+  assert(moved < 1, `the player moved ${moved} pixels sideways`);
   await inPage(`seen.time = null; document.querySelectorAll('.ep-panel-row')[1].click()`);
   await until('episode 2', `${PLAYER}.textContent.includes('E2') || ${PLAYER}.textContent.includes('E02')`);
   await playing(0.5);
@@ -410,17 +424,20 @@ await check('Show in File Explorer marks the file', async () => {
   assert(file.endsWith('Test Pattern (2019).mkv'), `marked: ${file || 'nothing'}`);
 });
 
-await check('a maximized window fills the screen and comes back', async () => {
+await check('a video stays in the maximized window', async () => {
   await windows('Maximize');
-  await until('the maximized window', `await __TAURI__.window.getCurrentWindow().isMaximized()`);
+  await sleep(500);
   await play('[data-focus-key="details:play"]', 1);
-  await expectFull(true, 'after opening');
-  await expectVideoFills('a maximized window');
-  await picture('filled-from-maximized');
+  await sleep(800);
+  await expectFull(false, 'after opening');
+  await picture('maximized');
+  await press('{ENTER}');
+  await expectFull(true, 'after Enter');
+  await expectVideoFills('Enter in a maximized window');
   await click('.player [aria-label="Back (Esc)"]');
   await closed();
   await expectFull(false, 'after closing');
-  assert(await inPage('__TAURI__.window.getCurrentWindow().isMaximized()'), 'no longer maximized');
+  assert((await windows('IsMaximized')) === 'True', 'no longer maximized');
   await picture('maximized-again');
   await windows('Normal');
 });

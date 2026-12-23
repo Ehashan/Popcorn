@@ -169,7 +169,7 @@ export function openPlayer(fileId, startAt = null) {
     status: 'buffering',
     prefs: DEFAULT_PREFS,
     returnFocus: document.activeElement,
-    windowBefore: readWindow(),
+    fullscreenBefore: readFullscreen(),
   };
   s.senders = {
     sub: syncSender(s, 'sub'),
@@ -187,34 +187,22 @@ export function openPlayer(fileId, startAt = null) {
   load(s, fileId, startAt);
 }
 
-/** How the window was before the video, or null where the system manages it. */
-async function readWindow() {
+/** Whether the window was full screen before the video; null if the system manages it. */
+async function readFullscreen() {
   if (!APP_CONTROLS_FULLSCREEN) return null;
   await windowRestored;
   try {
-    const [fullscreen, maximized] = await Promise.all([
-      appWindow.isFullscreen(),
-      appWindow.isMaximized(),
-    ]);
-    return { fullscreen, maximized };
+    return await appWindow.isFullscreen();
   } catch {
     return null;
   }
-}
-
-/** A maximized window keeps its title bar and the taskbar; a video should not. */
-async function fillScreen(s) {
-  const before = await s.windowBefore;
-  if (!before?.maximized || before.fullscreen || session !== s) return;
-  if (!(await appWindow.isFullscreen()) && session === s) await api.playerToggleFullscreen();
 }
 
 /** Leaves full screen with the video, unless the app was in it before. */
 async function restoreWindow(s) {
   // A video in its own window never changed this one.
   if (!s.embedded) return;
-  const before = await s.windowBefore;
-  if (before && !before.fullscreen) await api.playerExitFullscreen();
+  if ((await s.fullscreenBefore) === false) await api.playerExitFullscreen();
 }
 
 /** What the overlay can ask of the session. */
@@ -322,7 +310,6 @@ async function load(s, fileId, startAt, finishPrevious = false) {
     if (!session) run(api.playerClose());
     return;
   }
-  const first = !s.item;
   s.loading = false;
   s.item = result.item;
   s.embedded = result.embedded;
@@ -333,8 +320,6 @@ async function load(s, fileId, startAt, finishPrevious = false) {
   s.ui.reset();
   s.ui.wake();
   evaluate(s, false);
-  // Only once: whoever leaves full screen does not want it back every episode.
-  if (first && s.embedded) run(fillScreen(s));
 }
 
 /**
