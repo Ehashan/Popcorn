@@ -5,6 +5,10 @@ name: Build Windows
 on:
   workflow_call:
   workflow_dispatch:
+  # Temporary: GitHub only offers manual runs once this file is on the default
+  # branch. Remove when feature/windows-support is merged.
+  push:
+    branches: [feature/windows-support]
 
 permissions:
   contents: read
