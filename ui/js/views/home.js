@@ -1,7 +1,7 @@
 import { api } from '../api.js';
-import { button, h } from '../dom.js';
+import { button, h, syncChildren } from '../dom.js';
 import { hero } from '../components/hero.js';
-import { posterCard, rememberLibraryStart } from '../components/poster-card.js';
+import { isNew, posterCard, rememberLibraryStart } from '../components/poster-card.js';
 import { row } from '../components/row.js';
 import { wideCard } from '../components/wide-card.js';
 
@@ -26,7 +26,7 @@ function pickFeatured(titles, ui) {
   return chosen;
 }
 
-function genreRows(titles, posters) {
+function genreRows(titles) {
   const genres = new Map();
   for (const title of titles) {
     for (const genre of title.genres) {
@@ -41,8 +41,28 @@ function genreRows(titles, posters) {
     .map(([genre, list]) => {
       const key = `genre-${genre.replace(/\W+/g, '-')}`;
       const best = [...list].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || newestFirst(a, b));
-      return row({ title: genre, key, items: posters(best, key) });
+      return { key, title: genre, titles: best };
     });
+}
+
+function emptyLibrary(ctx) {
+  return h(
+    'div',
+    { class: 'page' },
+    h(
+      'div',
+      { class: 'empty empty-large' },
+      h('h1', { text: 'Your library is empty' }),
+      h('p', {
+        text: 'Add movies or episodes to your media folder and they will appear here.',
+      }),
+      button('Open Settings', {
+        variant: 'btn-play',
+        dataset: { focusKey: 'empty:settings' },
+        onClick: () => ctx.navigate('settings'),
+      }),
+    ),
+  );
 }
 
 export default {
@@ -57,69 +77,100 @@ export default {
     );
     return { titles, continuing, featured };
   },
-  build({ titles, continuing, featured }, ctx) {
-    if (!titles.length) {
-      return {
-        el: h(
-          'div',
-          { class: 'page' },
-          h(
-            'div',
-            { class: 'empty empty-large' },
-            h('h1', { text: 'Your library is empty' }),
-            h('p', {
-              text: 'Add movies or episodes to your media folder and they will appear here.',
-            }),
-            button('Open Settings', {
-              variant: 'btn-play',
-              dataset: { focusKey: 'empty:settings' },
-              onClick: () => ctx.navigate('settings'),
-            }),
-          ),
-        ),
-      };
+  build(data, ctx) {
+    // Everything is kept and reused, because while a new library is looked up
+    // this screen is updated every few seconds.
+    const cards = new Map();
+    const rows = new Map();
+    const rowList = h('div', { class: 'rows' });
+    const el = h('div', {});
+    let carousel = null;
+    let featuredNow = null;
+
+    /** The card made before, unless what it shows has changed. */
+    function reuse(key, shows, build) {
+      const sig = JSON.stringify(shows);
+      let card = cards.get(key);
+      if (card?.sig !== sig) {
+        card = { sig, el: build() };
+        cards.set(key, card);
+      }
+      return card.el;
     }
-    rememberLibraryStart(titles);
-    const carousel = hero(featured, ctx);
-    const posters = (list, key) => list.slice(0, ROW_LIMIT).map((t) => posterCard(t, ctx, key));
-    const kindRow = (kind, title, target) => {
-      const list = titles.filter((t) => t.kind === kind).sort(newestFirst);
-      return (
-        list.length > 0 &&
-        row({
-          title,
-          key: target,
-          items: posters(list, target),
-          onSeeAll: () => ctx.navigate(target),
-        })
-      );
-    };
+    const poster = (key) => (title) =>
+      reuse(`${key}:${title.id}`, [title, isNew(title)], () => posterCard(title, ctx, key));
+
+    function rowFor({ key, title, items, onSeeAll }) {
+      const known = rows.get(key);
+      if (known) {
+        known.set(items);
+        return known.el;
+      }
+      const made = row({ title, key, items, onSeeAll });
+      rows.set(key, made);
+      return made.el;
+    }
+
+    function rowsOf({ titles, continuing }) {
+      const recent = [...titles].sort(newestFirst);
+      const of = (kind) => recent.filter((t) => t.kind === kind);
+      const seeAll = (route) => () => ctx.navigate(route);
+      const posterRows = [
+        { key: 'recent', title: 'Recently added', titles: recent },
+        { key: 'movies', title: 'Movies', titles: of('movie'), onSeeAll: seeAll('movies') },
+        { key: 'shows', title: 'TV shows', titles: of('show'), onSeeAll: seeAll('shows') },
+        ...genreRows(titles),
+      ];
+      return [
+        {
+          key: 'continue',
+          title: 'Continue watching',
+          items: continuing.map((item) =>
+            reuse(`continue:${item.file_id}`, item, () => wideCard(item, ctx, 'continue')),
+          ),
+        },
+        ...posterRows.map(({ titles: list, ...rest }) => ({
+          ...rest,
+          items: list.slice(0, ROW_LIMIT).map(poster(rest.key)),
+        })),
+      ].filter(({ items }) => items.length > 0);
+    }
+
+    function showHero(featured) {
+      const next = JSON.stringify(featured);
+      if (next === featuredNow) return;
+      const still = carousel !== null;
+      featuredNow = next;
+      carousel?.destroy();
+      carousel = hero(featured, ctx, { still });
+    }
+
+    function render(next) {
+      if (!next.titles.length) {
+        carousel?.destroy();
+        carousel = null;
+        featuredNow = null;
+        syncChildren(el, [emptyLibrary(ctx)]);
+        return;
+      }
+      rememberLibraryStart(next.titles);
+      showHero(next.featured);
+      syncChildren(rowList, rowsOf(next).map(rowFor));
+      syncChildren(el, [carousel.el, rowList]);
+    }
+
+    render(data);
     return {
-      el: h(
-        'div',
-        {},
-        carousel.el,
-        h(
-          'div',
-          { class: 'rows' },
-          continuing.length > 0 &&
-            row({
-              title: 'Continue watching',
-              key: 'continue',
-              items: continuing.map((item) => wideCard(item, ctx, 'continue')),
-            }),
-          row({
-            title: 'Recently added',
-            key: 'recent',
-            items: posters([...titles].sort(newestFirst), 'recent'),
-          }),
-          kindRow('movie', 'Movies', 'movies'),
-          kindRow('show', 'TV shows', 'shows'),
-          genreRows(titles, posters),
-        ),
-      ),
-      heroStep: carousel.step,
-      destroy: carousel.destroy,
+      el,
+      heroStep: (by) => carousel?.step(by),
+      update(next) {
+        const key = el.contains(document.activeElement) && document.activeElement.dataset.focusKey;
+        render(next);
+        if (key && !el.contains(document.activeElement)) {
+          el.querySelector(`[data-focus-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+        }
+      },
+      destroy: () => carousel?.destroy(),
     };
   },
 };

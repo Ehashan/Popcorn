@@ -88,8 +88,11 @@ function slide(title, details, ctx) {
   );
 }
 
-/** `featured` is a list of `{ title, details }`. Returns `{ el, step, destroy }`. */
-export function hero(featured, ctx) {
+/**
+ * `featured` is a list of `{ title, details }`. Returns `{ el, step, destroy }`.
+ * With `still` the first slide is simply there, for one that replaces another.
+ */
+export function hero(featured, ctx, { still = false } = {}) {
   let index = Math.min(ctx.ui.slide ?? 0, featured.length - 1);
   const slides = featured.map(({ title, details }) => slide(title, details, ctx));
   const pickers = (build) =>
@@ -97,7 +100,7 @@ export function hero(featured, ctx) {
   const picker = (title, i, props, ...children) =>
     h(
       'button',
-      { type: 'button', 'aria-label': `Show ${title.title}`, onClick: () => go(i), ...props },
+      { type: 'button', 'aria-label': `Show ${title.title}`, onClick: () => turn(i), ...props },
       ...children,
     );
   const thumbs = pickers((title, i) =>
@@ -117,7 +120,7 @@ export function hero(featured, ctx) {
 
   const el = h(
     'section',
-    { class: 'hero', 'aria-roledescription': 'carousel', 'aria-label': 'Featured' },
+    { class: still ? 'hero still' : 'hero', 'aria-roledescription': 'carousel', 'aria-label': 'Featured' },
     slides,
     h('div', { class: 'grain' }),
     thumbs.length > 0 && [
@@ -158,7 +161,11 @@ export function hero(featured, ctx) {
   });
   fitter.observe(el);
 
-  timer.addEventListener('animationend', () => go(index + 1));
+  const turn = (next) => {
+    el.classList.remove('still');
+    go(next);
+  };
+  timer.addEventListener('animationend', () => turn(index + 1));
   const pause = (on) => el.classList.toggle('paused', on);
   el.addEventListener('mouseenter', () => pause(true));
   el.addEventListener('mouseleave', () => pause(false));
@@ -170,7 +177,7 @@ export function hero(featured, ctx) {
 
   return {
     el,
-    step: (by) => go(index + by),
+    step: (by) => turn(index + by),
     destroy: () => {
       document.removeEventListener('visibilitychange', onVisibility);
       fitter.disconnect();

@@ -36,6 +36,8 @@
 .slide.active .facts { animation-delay: .16s; }
 .slide.active .hero-overview { animation-delay: .22s; }
 .slide.active .hero-actions { animation-delay: .28s; }
+/* One that takes the place of another in the same spot does not come in again. */
+.hero.still .slide.active, .hero.still .slide.active :is(.art, .hero-title, .hero-kicker, .facts, .hero-overview, .hero-actions) { animation: none; transition: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 
 /* Film strip: the carousel navigation. */
