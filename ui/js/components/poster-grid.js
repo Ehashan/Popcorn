@@ -1,6 +1,6 @@
 // A poster grid that only builds cards as they are about to scroll into view.
 
-import { h } from '../dom.js';
+import { h, syncChildren } from '../dom.js';
 import { isNew, posterCard } from './poster-card.js';
 
 const BATCH = 60;
@@ -57,17 +57,7 @@ export function posterGrid(ctx, keyPrefix) {
     titles = next;
     const target = Math.max(BATCH, ctx.ui.rendered ?? 0);
     const wanted = titles.slice(0, target).map(cardFor);
-    // Move as few nodes as possible.
-    let cursor = grid.firstChild;
-    for (const card of wanted) {
-      if (card === cursor) cursor = cursor.nextSibling;
-      else grid.insertBefore(card, cursor);
-    }
-    while (cursor) {
-      const stale = cursor;
-      cursor = cursor.nextSibling;
-      stale.remove();
-    }
+    syncChildren(grid, wanted);
     rendered = wanted.length;
     const ids = new Set(titles.map((t) => t.id));
     cards = new Map([...cards].filter(([id]) => ids.has(id)));

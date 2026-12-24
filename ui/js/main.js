@@ -56,6 +56,8 @@ const searchInput = document.getElementById('search');
 
 /** The entry whose screen is in the page, which lags behind while loading. */
 let shown = null;
+/** What that screen shows, as text. Most library updates do not change it. */
+let shownData = null;
 let renderToken = 0;
 
 const current = () => state.history.at(-1);
@@ -125,6 +127,7 @@ function restore({ scroll, focusKey, rows }) {
 }
 
 async function mount(target, data, saved) {
+  shownData = JSON.stringify(data);
   shown?.view.destroy?.();
   const view = VIEWS[target.name].build(data, context(target.ui));
   app.replaceChildren(view.el);
@@ -218,6 +221,8 @@ async function reloadShown() {
     const data = await VIEWS[target.name].load(target.params, target.ui);
     if (stale()) return;
     if (view.update) await view.update(data);
+    // Building it again would only make it blink.
+    else if (JSON.stringify(data) === shownData) return;
     else await mount(target, data, takeSnapshot());
   } catch (error) {
     if (stale()) return;

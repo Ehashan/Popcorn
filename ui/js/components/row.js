@@ -1,6 +1,9 @@
-import { h, icon } from '../dom.js';
+import { h, icon, syncChildren } from '../dom.js';
 
-/** A titled, horizontally scrolling strip. `key` identifies it across rebuilds. */
+/**
+ * A titled, horizontally scrolling strip. `key` identifies it across rebuilds.
+ * Returns `{ el, set }`, where `set` replaces the items.
+ */
 export function row({ title, key, items, onSeeAll }) {
   const scroller = h(
     'div',
@@ -31,7 +34,7 @@ export function row({ title, key, items, onSeeAll }) {
   new ResizeObserver(update).observe(scroller);
 
   const wrap = h('div', { class: 'row-wrap' }, previous, scroller, next);
-  return h(
+  const el = h(
     'section',
     { class: 'row', 'aria-label': title },
     h(
@@ -49,4 +52,11 @@ export function row({ title, key, items, onSeeAll }) {
     ),
     wrap,
   );
+  return {
+    el,
+    set(next) {
+      syncChildren(scroller, next);
+      update();
+    },
+  };
 }

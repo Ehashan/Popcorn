@@ -32,6 +32,29 @@ export function append(el, ...children) {
   return el;
 }
 
+/**
+ * Makes `wanted` the children of `el`. Those that are there already stay in the
+ * page, so their images, scrolling and focus survive.
+ */
+export function syncChildren(el, wanted) {
+  let cursor = el.firstChild;
+  const keep = new Set(wanted);
+  for (const child of wanted) {
+    while (cursor && !keep.has(cursor)) {
+      const stale = cursor;
+      cursor = cursor.nextSibling;
+      stale.remove();
+    }
+    if (child === cursor) cursor = cursor.nextSibling;
+    else el.insertBefore(child, cursor);
+  }
+  while (cursor) {
+    const stale = cursor;
+    cursor = cursor.nextSibling;
+    stale.remove();
+  }
+}
+
 // Each icon is a list of shapes: a path string, or [tag, attributes, text].
 const solid = (d) => ['path', { d, class: 'solid' }];
 const ring = (cx, cy, r) => ['circle', { cx, cy, r }];
