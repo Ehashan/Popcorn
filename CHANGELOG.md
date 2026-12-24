@@ -9,6 +9,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On a Mac, the keyboard keeps working after leaving full screen. Before, keys such as `Esc` and
+  `Space` did nothing until you clicked.
 - One show no longer appears as two when some of its files are named differently or start with an
   uploader's tag. Libraries that are already split are repaired by the next scan. Watch progress,
   player choices and matches you fixed yourself are kept.

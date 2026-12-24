@@ -396,7 +396,7 @@ fn fallback_keys(app: AppHandle, session: std::sync::Weak<Session>) -> KeyHandle
     })
 }
 
-/// Saves progress when the main window is closed, and follows its scale.
+/// Saves progress when the main window is closed, and follows its size and scale.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != "main" {
         return;
@@ -404,6 +404,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
     match event {
         WindowEvent::CloseRequested { .. } => app.state::<PlayerHost>().shutdown(app),
+        WindowEvent::Resized(_) => platform::surface::main_window_resized(app),
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
             let session = app.state::<PlayerHost>().session();
             if let Some(surface) = session.and_then(|session| session.surface()) {
