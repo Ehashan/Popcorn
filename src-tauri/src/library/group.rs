@@ -235,6 +235,20 @@ mod tests {
     }
 
     #[test]
+    fn a_vague_name_follows_its_folder() {
+        let paths = [
+            "TV/My Show/Classic/Season 1/My Show S01E01.mkv",
+            "TV/My Show/Omega Force/Season 1/My Show Omega Force S01E01.mkv",
+            "TV/My Show/Omega Force/Season 1/My Show Omega Force S01E02.mkv",
+            "TV/My Show/Omega Force/new/My_Show_Ep_3.mkv",
+        ];
+        assert_eq!(
+            shows(&paths),
+            found(&[("my show", 1), ("my show omega force", 3)])
+        );
+    }
+
+    #[test]
     fn a_second_copy_is_not_another_show() {
         let paths = [
             "Cartoons/My Show/Season 1/My.Show.S01E01.720p.mkv",

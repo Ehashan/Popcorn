@@ -179,6 +179,11 @@ fn rename(
             params![id, group.name_key, group.title, same, group.year],
         )?;
         if !same {
+            // The better name may find what the old one did not.
+            tx.execute(
+                "UPDATE titles SET fetched_at = NULL WHERE id = ?1 AND tmdb_id IS NULL",
+                [id],
+            )?;
             forget_wrong_match(tx, id, group.year)?;
         }
     }
