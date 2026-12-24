@@ -1,14 +1,22 @@
 //! Turns a video file path into a guess about what it is. Pure, no I/O.
+//!
+//! The file name is the main clue. Folders only fill in what it leaves out.
 
 use std::path::{Component, Path};
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
+
+use super::names::{
+    before_tags, clean, has_tag, is_only_tags, pattern, plain_letters, same_name, split_title,
+    strip_wrapping,
+};
 
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg",
 ];
 const SAMPLE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+const FIRST_SEASON: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedMedia {
@@ -24,43 +32,75 @@ pub enum ParsedMedia {
     },
 }
 
-/// All patterns are constants, so a failure here is a programming error that
-/// every parser test would catch.
-fn pattern(source: &str) -> Regex {
-    #[allow(clippy::expect_used)]
-    Regex::new(source).expect("invalid built-in pattern")
-}
-
-static SXXEYY: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)(?:^|[^a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})(?:[ ._-]?e\d{1,3})*(?:$|[^a-z0-9])")
-});
-static NXNN: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?i)(?:^|[^a-z0-9])(\d{1,2})x(\d{2,3})(?:$|[^a-z0-9])"));
-static SEASON_DIR: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?i)^(?:(?:season|series)[ ._-]*(\d{1,2})|s(\d{1,2})|(specials))$"));
-/// Also with something after the number: `Season 1 2008 (Episodes 1 - 13)`.
-static SEASON_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)^(?:(?:season|series)[ ._-]*\d{1,2}|s\d{1,2}|specials)(?:$|[^a-z0-9])")
-});
-/// `@Uploader` at the start of a name.
-static UPLOADER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[\s._-]*@[a-zA-Z0-9]+[\s._-]+"));
-static EPISODE_WORD: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?i)^(?:episode|ep|e)[ ._-]*(\d{1,3})(?:$|[^a-z0-9])"));
-static LEADING_NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"^(\d{1,3})(?:$|[ ._]*-|[ ._])"));
-static YEAR: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?:19|20)\d{2}"));
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
+/// `S01E02`, `s1 ep 2`, `S01 - E02`, `Season 1 Episode 2`, `S2019E05`.
+static SEASON_EPISODE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"(?i)(?:^|[ ._\-\[\(\{])(480p|576p|720p|1080[pi]|2160p|4k|uhd|hdr10\+?|hdr|dv|x26[45]|h[ ._]?26[45]|hevc|av1|blu-?ray|brrip|bdrip|web-?dl|web-?rip|hdtv|dvdrip|aac(?:[ ._]?[257][ ._]?[01])?|e?ac-?3|dts(?:-?hd)?|ddp?\+?(?:[ ._]?[257][ ._]?[01])?|atmos|remux|proper|repack)(?:$|[ ._\-\]\)\}\[\(\{])",
+        r"(?i)(?:^|[^a-z0-9])(?:s|(?:season|series|saison|staffel|temporada|stagione)[ ._-]*)(\d{1,2}|(?:19|20)\d{2})[ ._,x-]*(?:episode|ep|e)[ ._-]*(\d{1,4})(?:[ ._-]?e\d{1,4})*(?:v\d|[a-d])?(?:$|[^a-z0-9])",
     )
 });
-static SQUARE_GROUP: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[([^\]]*)\]|\{([^}]*)\}"));
-static PAREN_GROUP: LazyLock<Regex> = LazyLock::new(|| pattern(r"\(([^)]*)\)"));
+/// `ShowNameS01E02`. The capitals matter here.
+static GLUED: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"[a-z0-9](S(\d{2})E(\d{2,3}))(?:$|[^a-zA-Z0-9])"));
+/// `1x02`, `1 x 02` and `1 × 2`.
+static CROSS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?i)(?:^|[^a-z0-9])(\d{1,2})(?:x(\d{2,3})| x (\d{2,3})| ?× ?(\d{1,3}))(?:$|[^a-z0-9])",
+    )
+});
+/// `E02`, `Ep 2` and `Episode 2`, without a season.
+static EPISODE_ONLY: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)(?:^|[^a-z0-9])(?:(?:episode|ep)[ ._-]*|e)(\d{1,4})(?:v\d)?(?:$|[^a-z0-9])")
+});
+/// `- 05` after a name.
+static DASH_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)[ ._]+-[ ._]+(\d{1,4})(?:v\d)?(?:$|[ ._]+-[ ._]|[ ._]*[\[\(]|[ ._]*$)")
+});
+static LAST_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)[ ._-]+(\d{1,3})(?:v\d)?(?:$|[ ._]+-[ ._]|[ ._]*[\[\(]|[ ._]+$)")
+});
+static FIRST_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)^(?:(?:part|pt|chapter)[ ._-]*)?(\d{1,3})(?:v\d)?(?:$|[ ._]*-|[ ._])")
+});
+static RELEASE_GROUP: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*\[[^\]]+\]"));
+
+/// `Season 1`, `S01`, `Season 1 2008 (Episodes 1 - 13)`, `Specials`.
+static SEASON_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?i)^(?:(?:season|series|saison|staffel|temporada|stagione)[ ._-]*(\d{1,2})|s(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[ ._-]season|season[ ._-](one|two|three|four|five|six|seven|eight|nine|ten)|(specials?))(?:$|[^a-z0-9])",
+    )
+});
+/// `Show Season 2` and `Show.S02.1080p`.
+static NAMED_SEASON: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?i)^(.*[^ ._(\[-])[ ._(\[-]+(?:(?:season|saison|staffel|temporada|stagione)[ ._-]*(\d{1,2})|s(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[ ._-]season)(?:$|[^a-z0-9])",
+    )
+});
+/// Folders inside a season or a movie that say nothing about it.
+static INNER_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)^(?:(?:dis[ck]|cd|dvd)[ ._-]*\d{1,2}|extras?|featurettes?|bonus|videos?)$")
+});
+
+const NUMBER_WORDS: &[&str] = &[
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+/// The movies of this series are numbered as episodes.
+static EPISODE_MOVIES: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)^star[ ._-]?wars\b"));
+/// Names that say nothing: the folder knows better.
+static NO_NAME: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?i)^(?:movie|video|film|main|feature|title|untitled)$"));
+/// `abc-movie-1080p`, inside a folder with the full name.
+static SHORT_RELEASE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[a-z0-9]+-[a-z0-9.-]+$"));
+static CAMERA: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?i)^(?:img|dsc[nf]?|vid|mvi|pxl|gopr|gx)[_-]?\d+"));
 
 pub fn is_video(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| VIDEO_EXTENSIONS.iter().any(|v| ext.eq_ignore_ascii_case(v)))
+        .is_some_and(is_video_extension)
+}
+
+fn is_video_extension(ext: &str) -> bool {
+    VIDEO_EXTENSIONS.iter().any(|v| ext.eq_ignore_ascii_case(v))
 }
 
 /// Hidden files (including `._*` AppleDouble files) and small samples.
@@ -75,52 +115,133 @@ pub fn parse(path: &Path) -> Option<ParsedMedia> {
     if !is_video(path) {
         return None;
     }
-    let stem = path.file_stem()?.to_str()?;
-    let folders: Vec<&str> = path
+    let stem = plain_letters(path.file_stem()?.to_str()?);
+    let stem = strip_wrapping(without_extensions(&stem));
+    let folders: Vec<String> = path
         .parent()
         .map(|parent| {
             parent
                 .components()
                 .filter_map(|c| match c {
-                    Component::Normal(name) => name.to_str(),
+                    Component::Normal(name) => name.to_str().map(plain_letters),
                     _ => None,
                 })
                 .collect()
         })
         .unwrap_or_default();
 
-    if let Some((start, season, episode)) = find_marker(stem) {
-        return Some(episode_of(&stem[..start], &folders, season, episode));
-    }
-
-    if let Some(season) = folders.last().and_then(|dir| season_of(dir)) {
-        let number = EPISODE_WORD
-            .captures(stem)
-            .or_else(|| LEADING_NUMBER.captures(stem))
-            .and_then(|c| c[1].parse().ok());
-        if let Some(episode) = number {
-            return Some(episode_of("", &folders, season, episode));
-        }
-    }
-
-    let (title, year) = split_title(stem);
-    let title = if title.is_empty() {
-        stem.to_string()
-    } else {
-        title
-    };
-    Some(ParsedMedia::Movie { title, year })
+    let found = numbered(stem)
+        .or_else(|| episode_only(stem, &folders))
+        .or_else(|| number_in_season(stem, &folders))
+        .or_else(|| number_after_name(stem, &folders));
+    Some(match found {
+        Some(marker) => episode_of(marker, &folders),
+        None => movie_of(stem, &folders),
+    })
 }
 
-/// Finds `S01E01` or `1x02`, returning where it starts.
-fn find_marker(stem: &str) -> Option<(usize, u32, u32)> {
-    let captures = SXXEYY.captures(stem).or_else(|| {
-        NXNN.captures(stem)
-            // `5.1x264` is an audio layout followed by a codec.
-            .filter(|c| !matches!(&c[2], "264" | "265"))
-    })?;
-    let start = captures.get(0)?.start();
-    Some((start, captures[1].parse().ok()?, captures[2].parse().ok()?))
+/// `Name.mp4.mkv` is still just `Name`.
+fn without_extensions(mut stem: &str) -> &str {
+    while let Some((rest, ext)) = stem.rsplit_once('.') {
+        if rest.is_empty() || !is_video_extension(ext) {
+            break;
+        }
+        stem = rest;
+    }
+    stem
+}
+
+/// What a file name says about its episode.
+struct Marker<'a> {
+    /// The text in front of the number, usually the name of the show.
+    before: &'a str,
+    season: Option<u32>,
+    episode: u32,
+}
+
+/// Season and episode are both in the name.
+fn numbered(stem: &str) -> Option<Marker<'_>> {
+    if let Some(c) = SEASON_EPISODE.captures(stem) {
+        return Some(Marker {
+            before: &stem[..c.get(0)?.start()],
+            season: c[1].parse().ok(),
+            episode: c[2].parse().ok()?,
+        });
+    }
+    if let Some(c) = GLUED.captures(stem) {
+        return Some(Marker {
+            before: &stem[..c.get(1)?.start()],
+            season: c[2].parse().ok(),
+            episode: c[3].parse().ok()?,
+        });
+    }
+    let c = CROSS.captures(stem)?;
+    let episode = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4))?.as_str();
+    let before = &stem[..c.get(0)?.start()];
+    // `5.1x264` is an audio layout followed by a codec, and `10x10 (2018)` a movie.
+    let is_codec = matches!(episode, "264" | "265");
+    let is_movie = clean(before).is_empty() && c[1] == *episode && split_title(stem).1.is_some();
+    (!is_codec && !is_movie).then_some(Marker {
+        before,
+        season: c[1].parse().ok(),
+        episode: episode.parse().ok()?,
+    })
+}
+
+fn episode_only<'a>(stem: &'a str, folders: &[String]) -> Option<Marker<'a>> {
+    if EPISODE_MOVIES.is_match(stem) {
+        return None;
+    }
+    let c = EPISODE_ONLY.captures(stem)?;
+    Some(Marker {
+        before: &stem[..c.get(0)?.start()],
+        season: folders.iter().rev().find_map(|f| season_in(f)),
+        episode: c[1].parse().ok()?,
+    })
+}
+
+/// `05 - Title` or `Show 05`, directly in a season folder.
+fn number_in_season<'a>(stem: &'a str, folders: &[String]) -> Option<Marker<'a>> {
+    let folder = folders.iter().rev().find(|f| !is_inner_folder(f))?;
+    let season = season_in(folder)?;
+    let show = show_folder(folders).map(|(show, _)| show);
+    let name = before_tags(stem);
+    let is_after_show = |c: &Captures<'_>| {
+        let before = c.get(0).map_or("", |m| &name[..m.start()]);
+        show.as_ref()
+            .is_some_and(|show| same_name(&split_title(before).0, show))
+    };
+    // The name of the show comes first, because it can be a number itself.
+    let c = DASH_NUMBER
+        .captures(name)
+        .filter(is_after_show)
+        .or_else(|| LAST_NUMBER.captures(name).filter(is_after_show))
+        .or_else(|| FIRST_NUMBER.captures(stem))
+        .or_else(|| DASH_NUMBER.captures(name))?;
+    Some(Marker {
+        before: &stem[..c.get(0)?.start()],
+        season: Some(season),
+        episode: c[1].parse().ok()?,
+    })
+}
+
+/// `[Group] Show - 05`, or `Show - 05` in a folder with the same name.
+fn number_after_name<'a>(stem: &'a str, folders: &[String]) -> Option<Marker<'a>> {
+    let stem = before_tags(stem);
+    let c = DASH_NUMBER.captures(stem)?;
+    let before = &stem[..c.get(0)?.start()];
+    let number = &c[1];
+    let is_year = number.len() == 4 && (number.starts_with("19") || number.starts_with("20"));
+    let in_own_folder = || {
+        let (name, _) = split_title(before);
+        number.len() > 1 && show_folder(folders).is_some_and(|(show, _)| same_name(&name, &show))
+    };
+    let is_episode = !is_year && (RELEASE_GROUP.is_match(stem) || in_own_folder());
+    is_episode.then_some(Marker {
+        before,
+        season: None,
+        episode: number.parse().ok()?,
+    })
 }
 
 /// Holds one season and says nothing about which show it is.
@@ -128,20 +249,59 @@ pub fn is_season_folder(name: &str) -> bool {
     SEASON_FOLDER.is_match(name.trim())
 }
 
-fn season_of(folder: &str) -> Option<u32> {
-    let captures = SEASON_DIR.captures(folder.trim())?;
-    match captures.get(1).or_else(|| captures.get(2)) {
+fn is_inner_folder(name: &str) -> bool {
+    INNER_FOLDER.is_match(name.trim()) || is_only_tags(name)
+}
+
+fn season_in(folder: &str) -> Option<u32> {
+    let folder = folder.trim();
+    let Some(c) = SEASON_FOLDER.captures(folder) else {
+        return split_season(folder).map(|(_, season)| season);
+    };
+    if let Some(word) = c.get(4) {
+        let word = word.as_str().to_ascii_lowercase();
+        let index = NUMBER_WORDS.iter().position(|w| *w == word)?;
+        return u32::try_from(index + 1).ok();
+    }
+    match c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)) {
         Some(number) => number.as_str().parse().ok(),
         None => Some(0), // "Specials"
     }
 }
 
-fn episode_of(before: &str, folders: &[&str], season: u32, episode: u32) -> ParsedMedia {
+/// Splits `Show Season 2` into its name and the season.
+fn split_season(name: &str) -> Option<(&str, u32)> {
+    let c = NAMED_SEASON.captures(name)?;
+    let number = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4))?;
+    Some((c.get(1)?.as_str(), number.as_str().parse().ok()?))
+}
+
+/// The title and year in the nearest folder that names a show.
+fn show_folder(folders: &[String]) -> Option<(String, Option<u16>)> {
+    folders
+        .iter()
+        .rev()
+        .filter(|f| !is_season_folder(f) && !is_inner_folder(f))
+        .map(|f| split_title(split_season(f).map_or(f.as_str(), |(name, _)| name)))
+        .find(|(title, _)| !title.is_empty())
+}
+
+fn episode_of(marker: Marker<'_>, folders: &[String]) -> ParsedMedia {
+    let (before, named_season) = match split_season(marker.before) {
+        Some((name, season)) => (name, Some(season)),
+        None => (marker.before, None),
+    };
     let (mut show, mut year) = split_title(before);
     if show.is_empty() {
-        if let Some(folder) = folders.iter().rev().find(|dir| season_of(dir).is_none()) {
-            (show, year) = split_title(folder);
-        }
+        (show, year) = show_folder(folders).unwrap_or_default();
+    } else if year.is_none() {
+        // `Show (2005)/Season 1/Show S01E01`
+        year = folders
+            .iter()
+            .rev()
+            .map(|f| split_title(f))
+            .find(|(title, _)| same_name(title, &show))
+            .and_then(|(_, year)| year);
     }
     if show.is_empty() {
         show = "Unknown Show".to_string();
@@ -149,101 +309,36 @@ fn episode_of(before: &str, folders: &[&str], season: u32, episode: u32) -> Pars
     ParsedMedia::Episode {
         show,
         year,
-        season,
-        episode,
+        season: marker.season.or(named_season).unwrap_or(FIRST_SEASON),
+        episode: marker.episode,
     }
 }
 
-/// Splits a raw name into a clean title and the release year, if there is one.
-fn split_title(raw: &str) -> (String, Option<u16>) {
-    let text = strip_groups(raw);
-    let text = match UPLOADER.find(&text) {
-        Some(tag) if !clean(&text[tag.end()..]).is_empty() => text[tag.end()..].to_string(),
-        _ => text,
-    };
-
-    let tag_start = TAG
-        .captures_iter(&text)
-        .filter_map(|c| c.get(1).map(|m| m.start()))
-        .find(|&start| !clean(&text[..start]).is_empty());
-    let head = &text[..tag_start.unwrap_or(text.len())];
-
-    // The last year that still leaves a title in front of it, so that
-    // "2001 A Space Odyssey 1968" and "1917 2019" work.
-    let year = YEAR
-        .find_iter(head)
-        .filter(|m| {
-            let alone = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
-            alone(head[..m.start()].chars().next_back()) && alone(head[m.end()..].chars().next())
-        })
-        .filter(|m| !clean(&head[..m.start()]).is_empty())
-        .last();
-
-    match year {
-        Some(m) => (clean(&head[..m.start()]), m.as_str().parse().ok()),
-        None => (clean(head), None),
+fn movie_of(stem: &str, folders: &[String]) -> ParsedMedia {
+    if CAMERA.is_match(stem) {
+        return ParsedMedia::Movie {
+            title: clean(stem),
+            year: None,
+        };
     }
-}
-
-/// Drops `[..]`, `{..}` and `(..)` junk, keeping the content when it is a year.
-fn strip_groups(raw: &str) -> String {
-    let is_year = |s: &str| {
-        let s = s.trim();
-        s.len() == 4 && YEAR.is_match(s)
-    };
-    let without_square = SQUARE_GROUP.replace_all(raw, |c: &regex::Captures<'_>| {
-        let inner = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
-        if is_year(inner) {
-            format!(" {} ", inner.trim())
-        } else {
-            " ".to_string()
+    let (mut title, mut year) = split_title(stem);
+    if title.is_empty() {
+        title = stem.to_string();
+    }
+    let folder = folders.iter().rev().find(|f| !is_inner_folder(f));
+    if let (None, Some(folder)) = (year, folder) {
+        let (folder_title, folder_year) = split_title(folder);
+        // The media folder itself is no title.
+        let no_name = NO_NAME.is_match(&title) && folders.len() > 1;
+        let short = folder_year.is_some() && has_tag(folder) && SHORT_RELEASE.is_match(stem);
+        if !folder_title.is_empty() && (no_name || short || same_name(&title, &folder_title)) {
+            year = folder_year;
+            if no_name || short {
+                title = folder_title;
+            }
         }
-    });
-    PAREN_GROUP
-        .replace_all(&without_square, |c: &regex::Captures<'_>| {
-            let whole = c.get(0);
-            if is_year(&c[1]) {
-                format!(" {} ", c[1].trim())
-            } else if whole.is_some_and(|m| m.start() == 0) {
-                // "(500) Days of Summer": a leading group is part of the title.
-                c[0].to_string()
-            } else {
-                " ".to_string()
-            }
-        })
-        .into_owned()
-}
-
-fn clean(raw: &str) -> String {
-    let spaced = raw.replace(['.', '_'], " ");
-    let joined = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = joined
-        .trim_matches(|c: char| c.is_whitespace() || "-–—:,[{".contains(c))
-        // An opening parenthesis can be left over when we cut at a tag.
-        .trim_end_matches([' ', '(', '-']);
-    fix_case(trimmed)
-}
-
-/// Title-cases names that are entirely lowercase or entirely uppercase.
-fn fix_case(name: &str) -> String {
-    let has_lower = name.chars().any(char::is_lowercase);
-    let has_upper = name.chars().any(char::is_uppercase);
-    if has_lower == has_upper {
-        return name.to_string();
     }
-    name.split(' ')
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => first
-                    .to_uppercase()
-                    .chain(chars.flat_map(char::to_lowercase))
-                    .collect(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<String>>()
-        .join(" ")
+    ParsedMedia::Movie { title, year }
 }
 
 #[cfg(test)]
@@ -362,6 +457,32 @@ mod tests {
             ("Alien (Directors Cut) (1979).mkv", movie("Alien", 1979)),
             ("Wide.1920x1080.mkv", movie("Wide 1920x1080", None)),
         ]);
+    }
+
+    #[test]
+    fn every_way_to_name_a_file() {
+        let or_dash = |year: Option<u16>| year.map_or("-".to_string(), |y| y.to_string());
+        let mut wrong = Vec::new();
+        for line in include_str!("naming_cases.txt").lines() {
+            let case = line.split_once(" => ").filter(|_| !line.starts_with('#'));
+            let Some((path, expected)) = case else {
+                continue;
+            };
+            let found = match parse(Path::new(path)) {
+                Some(ParsedMedia::Movie { title, year }) => format!("M|{title}|{}", or_dash(year)),
+                Some(ParsedMedia::Episode {
+                    show,
+                    year,
+                    season,
+                    episode,
+                }) => format!("E|{show}|{}|{season}|{episode}", or_dash(year)),
+                None => "nothing".to_string(),
+            };
+            if found != expected {
+                wrong.push(format!("{path}\n  expected {expected}\n  found    {found}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

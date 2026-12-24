@@ -2,6 +2,7 @@
 
 pub mod assign;
 pub mod group;
+pub mod names;
 pub mod parse;
 pub mod scan;
 pub mod search;

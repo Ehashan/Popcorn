@@ -7,7 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::group::Identity;
+use super::group::{normalize, Identity};
+use super::names::split_title;
 use super::parse::is_season_folder;
 
 /// One show, with the positions of its episodes in the list that was given.
@@ -130,7 +131,7 @@ fn seasons_parent(path: &Path) -> Option<PathBuf> {
 
 /// `episodes` are in path order, so the same library always gives the same shows.
 pub fn find_shows(episodes: &[(Identity, &Path)]) -> Vec<Show> {
-    let found = join_by_name(join_neighbours(episodes));
+    let found = join_by_name(join_by_folder(join_neighbours(episodes), episodes));
     name_shows(found)
 }
 
@@ -184,7 +185,48 @@ fn join_neighbours(episodes: &[(Identity, &Path)]) -> Vec<Cluster> {
     result
 }
 
-/// Second step: the same name in different places.
+/// Second step: a file named only `Show`, in the folder `Spin-off` that holds
+/// `Show Spin-off`.
+fn join_by_folder(clusters: Vec<Cluster>, episodes: &[(Identity, &Path)]) -> Vec<Cluster> {
+    let mut owners: HashMap<&str, usize> = HashMap::new();
+    for (index, cluster) in clusters.iter().enumerate() {
+        for key in cluster.names.keys() {
+            owners.entry(key).or_insert(index);
+        }
+    }
+    let home = |index: usize, cluster: &Cluster| -> Option<usize> {
+        let (name, _) = cluster.main_name().filter(|_| cluster.names.len() == 1)?;
+        let (_, path) = episodes.get(*cluster.items.first()?)?;
+        path.ancestors()
+            .skip(1)
+            .filter_map(|folder| folder.file_name()?.to_str())
+            .map(|folder| normalize(&format!("{name} {}", split_title(folder).0)))
+            .find_map(|full| owners.get(full.as_str()).copied())
+            .filter(|&owner| owner != index && !cluster.years_disagree(&clusters[owner]))
+    };
+    let homes: Vec<_> = clusters
+        .iter()
+        .enumerate()
+        .map(|(index, cluster)| home(index, cluster))
+        .collect();
+    let mut result: Vec<Option<Cluster>> = clusters.into_iter().map(Some).collect();
+    for (index, owner) in homes.iter().enumerate() {
+        // Its owner stays where it is, so that nothing moves in a circle.
+        let Some(owner) = owner.filter(|&owner| homes[owner].is_none()) else {
+            continue;
+        };
+        if let Some(mut cluster) = result[index].take() {
+            if let Some(other) = &mut result[owner] {
+                // Its vague name must not pull in the show that really has it.
+                cluster.names.clear();
+                other.absorb(cluster);
+            }
+        }
+    }
+    result.into_iter().flatten().collect()
+}
+
+/// Third step: the same name in different places.
 fn join_by_name(mut clusters: Vec<Cluster>) -> Vec<Cluster> {
     // Those with the most clues first, so that they are compared with each
     // other before anything vague joins one of them.

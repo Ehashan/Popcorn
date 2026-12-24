@@ -15,6 +15,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   uploader's tag. Libraries that are already split are repaired by the next scan. Watch progress,
   player choices and matches you fixed yourself are kept.
 - A show and its remake with the same name are no longer mixed into one.
+- Many more ways to name a file are understood, such as `Show E01`, `Show Season 1 Episode 2`,
+  `Show 1 × 7`, `[Group] Show - 05` and plain numbers in a season folder. Episodes like these no
+  longer show up as movies.
+- Movie names no longer keep words such as `UNRATED`, `IMAX EDITION` or the name of a website.
 
 ### Changed
 

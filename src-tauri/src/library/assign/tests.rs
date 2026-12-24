@@ -240,3 +240,31 @@ fn names_can_change_places() {
     library.scan(SEASON_1);
     assert_eq!(library.titles(), "2 show:3");
 }
+
+#[test]
+fn episodes_stored_as_movies_become_a_show() {
+    let mut library = Library::new(&[]);
+    library.run(
+        "INSERT INTO titles (id, kind, name_key, guessed_title, guessed_year, fetched_at) VALUES
+           (1, 'movie', 'town e01', 'Town E01', NULL, 50),
+           (2, 'movie', 'town e02', 'Town E02', NULL, 50),
+           (3, 'movie', 'film unrated 2007', 'Film UNRATED', 2007, 50);
+         INSERT INTO files (id, path, title_id, size, mtime, added_at) VALUES
+           (1, 'TV/Town/Town E01.mkv', 1, 5, 7, 1),
+           (2, 'TV/Town/Town E02.mkv', 2, 5, 7, 1),
+           (3, 'Movies/Film.UNRATED.2007.mkv', 3, 5, 7, 1);
+         INSERT INTO progress (file_id, position, updated_at) VALUES (2, 20, 1);",
+    );
+    let paths = [
+        "TV/Town/Town E01.mkv",
+        "TV/Town/Town E02.mkv",
+        "Movies/Film.UNRATED.2007.mkv",
+    ];
+    library.scan(&paths);
+    assert_eq!(library.titles(), "3 film 2007:1, 4 town:2");
+    assert_eq!(library.text("SELECT file_id AS x FROM progress"), "2");
+    // It is looked up again with the better name.
+    let waiting = "SELECT COUNT(*) AS x FROM titles WHERE fetched_at IS NULL";
+    assert_eq!(library.text(waiting), "2");
+    assert!(!library.scan(&paths).changed());
+}
