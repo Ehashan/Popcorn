@@ -8,6 +8,8 @@ use crate::error::{AppError, AppResult};
 use crate::platform::KeyHandler;
 use crate::player::mpv::Mpv;
 
+pub fn main_window_resized(_: &AppHandle) {}
+
 #[derive(Clone)]
 pub struct VideoSurface;
 

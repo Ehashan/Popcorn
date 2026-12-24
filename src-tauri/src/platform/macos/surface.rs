@@ -76,6 +76,19 @@ fn is_main_thread() -> bool {
     unsafe { pthread_main_np() != 0 }
 }
 
+/// Gives the keyboard back to the page. When full screen ends, tao gives it to
+/// its own view under the page, where every key is lost until the next click.
+/// Its last resize event comes after that. Doing this on every resize is fine:
+/// nothing happens if the page already has the keyboard.
+pub fn main_window_resized(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let page: &tauri::Webview = window.as_ref();
+        if let Err(error) = page.set_focus() {
+            log::warn!("could not give the keyboard to the page: {error}");
+        }
+    }
+}
+
 /// Runs on the main thread and waits for the result. Never blocks forever: if
 /// the main thread does not answer in time, this fails instead.
 pub fn on_main<T: Send + 'static>(

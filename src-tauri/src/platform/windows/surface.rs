@@ -17,6 +17,9 @@ use crate::platform::KeyHandler;
 use crate::player::keys;
 use crate::player::mpv::Mpv;
 
+/// The page keeps the keyboard by itself.
+pub fn main_window_resized(_: &AppHandle) {}
+
 type Hwnd = isize;
 type Hinstance = isize;
 type Hbrush = isize;
