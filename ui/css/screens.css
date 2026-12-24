@@ -35,6 +35,10 @@
 
 .seasons { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin: 52px 0 14px; }
 .seasons h2 { margin: 0; font-size: 21px; font-weight: 650; }
+.seasons .select-wrap { max-width: min(420px, 100%); }
+/* As wide as the season on it, where the engine can do that. */
+.seasons .select { min-width: 0; field-sizing: content; text-overflow: ellipsis; }
+.season-only { font-size: 14px; color: var(--smoke); }
 .episodes { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .ep { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--r-lg); transition: background .2s; content-visibility: auto; contain-intrinsic-size: auto 144px; }
 .ep:hover, .ep:focus-within { background: var(--curtain); }
