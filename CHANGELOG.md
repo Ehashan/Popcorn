@@ -7,6 +7,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- One show no longer appears as two when some of its files are named differently or start with an
+  uploader's tag. Libraries that are already split are repaired by the next scan. Watch progress,
+  player choices and matches you fixed yourself are kept.
+- A show and its remake with the same name are no longer mixed into one.
+
+### Changed
+
+- Before an update changes the library, a copy is kept next to it as `popcorn-before-update.db`.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

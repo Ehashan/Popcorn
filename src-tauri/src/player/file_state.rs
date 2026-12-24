@@ -98,7 +98,6 @@ impl Sync {
 /// any of it only means going without; it never stops playback.
 #[derive(Debug, Default)]
 pub struct Setup {
-    pub title_id: i64,
     /// Set for episodes, which share marks.
     pub season: Option<u32>,
     pub prefs: PlayerPrefs,
@@ -117,7 +116,6 @@ fn or_default<T: Default>(what: &str, read: AppResult<T>) -> T {
 impl Setup {
     pub fn load(conn: &Connection, title_id: i64, file_id: i64, season: Option<u32>) -> Self {
         Self {
-            title_id,
             season,
             prefs: prefs::load(conn),
             choice: or_default("the track choice", choices::load_choice(conn, title_id)),
@@ -155,7 +153,6 @@ impl Setup {
 
 /// The part of `Setup` that lives as long as the session.
 pub struct FileState {
-    pub title_id: i64,
     pub season: Option<u32>,
     pub prefs: PlayerPrefs,
     pub choice: SavedChoice,
@@ -175,7 +172,6 @@ pub struct FileState {
 impl From<Setup> for FileState {
     fn from(setup: Setup) -> Self {
         Self {
-            title_id: setup.title_id,
             season: setup.season,
             sync: Sync::new(setup.playback.sub_delay, setup.playback.audio_delay),
             sub_path: setup.playback.sub_path,

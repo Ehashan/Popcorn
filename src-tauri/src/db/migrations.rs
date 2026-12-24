@@ -4,7 +4,17 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("002_player.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema.sql"),
+    include_str!("002_player.sql"),
+    include_str!("003_joined_shows.sql"),
+];
+
+/// True for a library made by an older version.
+pub fn is_outdated(conn: &Connection) -> AppResult<bool> {
+    let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    Ok(current > 0 && usize::try_from(current).unwrap_or(usize::MAX) < MIGRATIONS.len())
+}
 
 pub fn run(conn: &mut Connection) -> AppResult<()> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;

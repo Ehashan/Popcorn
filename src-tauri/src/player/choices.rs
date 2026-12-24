@@ -96,6 +96,15 @@ fn save_choice(conn: &Connection, title_id: i64, choice: &SavedChoice) -> AppRes
     Ok(())
 }
 
+/// The title a file belongs to now. A scan may have moved it since it was opened.
+pub fn title_of(conn: &Connection, file_id: i64) -> AppResult<i64> {
+    Ok(conn.query_row(
+        "SELECT title_id FROM files WHERE id = ?1",
+        [file_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// The user picked an audio track. The subtitle choice stays as it was.
 pub fn record_audio(
     conn: &Connection,
